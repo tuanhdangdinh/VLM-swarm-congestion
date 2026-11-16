@@ -22,7 +22,7 @@ The result agrees with the plan-checking literature and sharpens it for multi-ro
 - *Obstacles:* escort segments and reverse legs were not checked against static obstacles, and the safety monitor ignores them#ev("6.43"). The later guards and stall abort are off by default and ran in no evaluated experiment; two were validated live once each, the escort guard offline only#ev("6.86").
 - *Contact measurement* was a stub in every evaluated run; the later logger was validated once on a scripted contact#ev("6.20")#ev("6.86").
 - *Small samples, one scene per live study, one VLM live, ascending listing,* and analyses defined after the data (@sec:s-method-threats). The failure-cause classification is exploratory and post hoc, by two language-model raters with blinding that was not clean, and leaves many units undetermined#ev("6.63").
-- *Cost and latency:* one first-stage ER-2 call took about 3.2–3.8 s, and a request may use two attempts of up to 120 s#ev("3.30"); the live arm of intersection run 2 spent about \$0.056 on model calls against \$0 for the scripted arm#ev("6.32"). Nothing measured shows what this cost buys over the scripted default plan.
+- *Cost and latency:* one first-stage ER-2 call took about 3.2–3.8 s, and a request may use two attempts of up to 120 s#ev("3.30")\; the live arm of intersection run 2 spent about \$0.056 on model calls against \$0 for the scripted arm#ev("6.32"). Nothing measured shows what this cost buys over the scripted default plan.
 - *No classical comparator* ran live, and the comparators the first design registered for RQ2 and RQ3 never ran.
 
 == Answers to the Research Questions <sec:s-answers>

@@ -49,7 +49,7 @@ Write ONLY the final JSON object, with no surrounding text or markdown.
 ) <fig:s-prompt>
 
 
-*Later extensions (not evaluated).* After the pinned runtime, several mechanisms were built behind keys that are off by default and ran in no evaluated experiment: a scope fix for the safety exemption#ev("6.07"); an escort obstacle guard and a reverse obstacle guard that refuse a straight leg crossing a declared obstacle#ev("6.13"); an execution-side stall abort that ends a primitive whose commanded motion produces no measured movement#ev("6.18"); geometric contact logging#ev("6.12"); a queued-robot hold for the convoy scene#ev("6.19"); and a convoy yielder correction#ev("6.85"). In scripted safety tests with no model call, the reverse guard and the stall abort were each validated live once (n = 1 per mechanism); the escort guard is validated offline only#ev("6.86").
+*Later extensions (not evaluated).* After the pinned runtime, several mechanisms were built behind keys that are off by default and ran in no evaluated experiment: a scope fix for the safety exemption#ev("6.07")\; an escort obstacle guard and a reverse obstacle guard that refuse a straight leg crossing a declared obstacle#ev("6.13")\; an execution-side stall abort that ends a primitive whose commanded motion produces no measured movement#ev("6.18")\; geometric contact logging#ev("6.12")\; a queued-robot hold for the convoy scene#ev("6.19")\; and a convoy yielder correction#ev("6.85"). In scripted safety tests with no model call, the reverse guard and the stall abort were each validated live once (n = 1 per mechanism); the escort guard is validated offline only#ev("6.86").
 
 == Physical Demonstration Setup <sec:s-impl-physical>
 
