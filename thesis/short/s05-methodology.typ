@@ -89,4 +89,4 @@ To ask where unfinished five-robot episodes stopped, a post hoc rubric divides 3
 - *Listing order.* Robots were listed in ascending order in the live studies, so a model's yielder choice cannot be separated from a slot prior#ev("1.15").
 - *Analyses defined after the data.* The head-on re-score, the plan-influence trace, the plan-dispatch recomputation and the failure-cause rule came after the live data#ev("6.08")#ev("6.02")#ev("6.51")#ev("6.61").
 - *Selected demonstrations.* The take rule stopped each scene at the first take meeting its goal, and the intersection take shown was selected for its label#ev("5.51")#ev("6.45").
-- *Unreviewed sources.* The source reports were on unpushed, unreviewed branches when this report was written#ev("6.16").
+- *Unreviewed sources.* The source reports were written on unreviewed branches and were merged into the main branch as they stood, without review#ev("6.16")#ev("1.17").
