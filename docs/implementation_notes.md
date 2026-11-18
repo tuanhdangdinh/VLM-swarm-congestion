@@ -7218,6 +7218,11 @@ Rules for maintaining it:
 
 ## M6 Simulation / Isaac Sim
 
+- **2026-11-19**: **Gazebo probe: ground-truth scoring added (`f7c1a32`); stage D re-run scored against ground truth.**
+  - Result: robot_2 arrived (0.227 m); robot_1 did NOT arrive (2.94 m off, 5 reroutes failed).
+  - Gotcha: the ros_gz Pose_V→TFMessage bridge leaves `child_frame_id` empty. Read `gz topic --json-output` instead.
+  - Gotcha: M4 assumes the odom frame equals the spawn pose (`crossing_chain.py`, `nav2_adapter.py`). World-pose odometry from OdometryPublisher therefore sends an escort the wrong way for a robot spawned at yaw π. That change was backed out; the patch is in the gitignored `ros2_ws/log/probe/`.
+  - Evidence: report section 'Ground Truth and Stage D Re-run'.
 - **2026-11-19**: **The Gazebo probe's wheel odometry is not ground truth; M1 is exonerated.**
   - DiffDrive odometry drifted when the robot pushed against walls: 3.06 m against 0.36 m true, and +3.07 rad against -0.20 rad of yaw.
   - Teleports do not reset that odometry.

@@ -6,6 +6,7 @@
 
 - Initial draft: stages A–D measured in one session (one closed-loop run), porting estimate.
 - Rev 2 (2026-11-19, 02:05 +07): M1 anomaly root-caused. robot_1's final arrival in stage D is downgraded to unverified (wheel-odometry drift). Command ids added.
+- Rev 3 (2026-11-19, 03:45 +07): ground-truth logger, stage D re-run scored against ground truth, true-pose odometry tried and backed out.
 
 **Branch:** `exp/gazebo-harmonic-probe` (local, not pushed), forked from `demo/campaign-kits` @ `52b4275`.
 **Plan:** `docs/superpowers/plans/2026-11-19-gazebo-harmonic-probe.md`.
@@ -26,6 +27,16 @@ this Mac without a GPU.
   resolved head-on deadlock. It used the scripted (mock) VLM answer.
 - This was a single run, so it shows the loop is possible. It says nothing about how
   reliably it works.
+
+**Re-run with ground truth (Rev 3).**
+
+- One stage D re-run was scored against Gazebo's true poses.
+- **robot_2 arrived:** 0.227 m from its goal.
+- **robot_1 did not arrive:** it stopped 2.94 m from its goal, after five reroutes failed and a
+  sixth was still pending when the run was stopped.
+- **The probe's answer to Q4:** the loop reliably fires, grounds and dispatches, and it resolves
+  the first robot's passage. Full two-robot resolution was **not** achieved in a run that was
+  checked against ground truth.
 
 **Correction (Rev 2).** robot_1's final "goal reached" in stage D is **not verified**. It rests
 only on Nav2 success over DiffDrive wheel odometry. Wheel odometry drifts badly when the robot
@@ -420,6 +431,100 @@ pose was about 5 m from the goal. Whether M5 should reject that case is an owner
 
 ---
 
+## Ground Truth and Stage D Re-run (2026-11-19)
+
+**Ground-truth logger.** Commit `f7c1a32`:
+`scripts/gz_ground_truth_logger.py` and `tests/unit/test_gz_ground_truth_logger.py` (7 tests
+passed).
+
+- **Source.** It reads `gz topic -e -t /world/head_on_probe/dynamic_pose/info --json-output`.
+  The ROS bridge was not usable: its Pose_V→TFMessage conversion leaves `child_frame_id` empty,
+  so robots cannot be told apart.
+- **Output.** JSONL at 5 Hz wall time.
+- **`score` subcommand.** It computes the final distance to goal, and arrived = distance
+  ≤ 0.25 m.
+  - The 0.25 m tolerance is a probe choice.
+  - The config tolerances are `goal_reached_tolerance_m` 0.15, `arrival_position_tolerance_m`
+    0.35 and `arrived_radius_m` 0.5.
+  - The verdicts below are the same at 0.25 and at 0.35. At 0.15, robot_2 would fail.
+- **Scope.** This record is used only for scoring. M1 and odometry are not involved.
+
+**Re-run.** The configuration was the same as the first run: camera at 5 Hz, DiffDrive wheel
+odometry, mock `head_on_yield.json`. Logs are in `ros2_ws/log/probe/rerun_*`, which is
+gitignored.
+
+| | First run | Re-run (scored against ground truth) |
+|---|---|---|
+| Trigger 1 | robot_2 stalled; yield with escort | both stalled (`17cf5fedb29f4c9a9b4418cc118de5b0`); yield with escort |
+| robot_2 | arrived, per M1 (0.11 m) | **arrived: 0.227 m (ground truth)**; M5 logged `distance_m=0.23 check=within_tolerance` |
+| Later triggers | 1 reroute, "completed" | 5 reroutes `failed`, 1 pending at the stop |
+| robot_1 | Nav2 "goal succeeded" on odometry; M1 STALE; unverified | **not arrived: final ground truth (−0.44, 0.00), 2.94 m from goal**; no M5 arrival line |
+| RTF | 0.51–0.61 | 0.455–0.564 |
+
+**Details:**
+
+- **Reroute requests:**
+  - `e0820dcde90f4e5da0369260346fc2db`
+  - `92c4b9c1c6b94647861650691f639d64`
+  - `e146f187f09849a1840d4e388a76f9c1`
+  - `9e5e689211b44161be164518a941728b`
+  - `a5dfed27edf9403eba7332957e6942ba`
+- **Why the reroutes failed:**
+  - Stage 2 was skipped with `no_candidates`.
+  - The Nav2 planner logged `failed to plan from (-0.29, 0.09) to (2.50, 0.00)` in a loop.
+- **M1 at the end** agreed with ground truth to within about 0.02 m.
+- **Odometry error for robot_1 at the stop:** x read −0.21, true x −0.44.
+- **Caution:** two runs with different outcomes say nothing about rates.
+
+**True-pose odometry for Nav2: tried, then backed out.** It was not committed. The patch is at
+`ros2_ws/log/probe/rerun_gtodom_odompub.patch`.
+
+- **What it was.** An OdometryPublisher on each robot, with DiffDrive odometry moved to
+  `wheel_odom`.
+- **It matched ground truth:**
+  - After a wall push, odometry read y = 0.7139 against a true 0.7136.
+  - After a teleport, odometry followed exactly.
+- **Why it was backed out.**
+  - It publishes the world pose.
+  - M4 assumes each robot's odometry frame starts at its spawn pose, with yaw 0 as the spawn
+    heading (`crossing_chain.py`, `nav2_adapter.py`).
+  - With robot_2 spawned facing π, its escort drove the wrong way. In an extra probe run it
+    ended at (0.99, −0.04), 3.49 m from goal. That run is not stage D evidence.
+- **What a working version needs.** Odometry expressed relative to the spawn pose, for example
+  through OdometryPublisher's offsets. That was not checked.
+- **Caveat even if it works.** True-pose odometry is a simulation convenience. Real robots have
+  drifting odometry, so it would hide failures that drift causes, such as Nav2 reporting success
+  at the wrong place. The ground-truth logger is the part to keep for scoring, either way.
+
+---
+
+## Open Questions for the Owner
+
+**1. M5 accepts a stale-estimate arrival that is 5 m from the goal.** It was not changed in
+this probe. From `ros2_ws/log/probe/cd_m5.log`:
+
+```text
+robot robot_2 arrived at base goal (-2.5, 0.0) distance_m=0.11 check=within_tolerance
+robot robot_1 arrived at base goal (2.5, 0.0) distance_m=5.26 check=stale_estimate
+```
+
+- `check=stale_estimate` means M5 trusted Nav2's success because M1's estimate was stale.
+- In this run, that arrival is unverified (see the M1 Anomaly section).
+- Should M5 refuse or flag a stale-estimate arrival when the stale pose is far from the goal?
+  That code is shared with the Isaac path.
+
+**2. World design: camera coverage.**
+
+- Markers are detected out to about ±2.79 m in x and ±2.03 m in y, at marker height.
+- Robots in the band 0.6 < |y| < 0.86 beside the 0.9 m barriers are occluded.
+- The goals (±2.5, 0) are inside the view; robot_1 was detected statically at (2.42, −0.04).
+- Any manoeuvre that leaves the band |y| ≤ 2.0, or parks beside a barrier, loses M1 tracking.
+  The reroute in stage D appears to have done the first (inferred).
+- A ported world should widen the camera's coverage in y, for example with a higher mount or a
+  wider field of view. Alternatively, M3/M4 manoeuvres could be kept inside the covered area.
+
+---
+
 ## Next Steps If Gazebo Is Adopted
 
 1. Publish odometry and TF from the true pose: `gz-sim-odometry-publisher-system`, with
@@ -448,4 +553,5 @@ blocks the work. It was **not** built or tested.
 - `1d53867` feat: add per-robot Gazebo bridges and models for head-on loop
 - `05728bb` fix: align Gazebo probe camera FOV with calibration generator
 - `43a93c7` test: check Gazebo probe calibration against pinhole projection
+- `f7c1a32` feat: add Gazebo ground-truth pose logger and goal scorer
 - Measurement scripts and logs are in `ros2_ws/log/probe/` (gitignored).
