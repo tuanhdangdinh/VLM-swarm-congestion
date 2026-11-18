@@ -1,0 +1,146 @@
+<?xml version="1.0" ?>
+<!-- Gazebo Harmonic probe, stage B: head-on corridor from
+     isaac/config/scenarios/head_on_deadlock.yaml (spawns x=-1.5 yaw 0 and
+     x=+1.5 yaw pi; 0.55 m x 2.0 m corridor centred at x=0, built like
+     scenario_builder._author_aisle_barrier on a 1.2 m nominal aisle: blocks
+     2.0 x 0.325 x 0.9 m at y=+-0.4375). Nadir camera at z=3 m with the Isaac
+     FOV (2*atan(20.955/20.96)); calibration from
+     scripts/gz_overhead_calibration.py. Exploratory only. -->
+<sdf version="1.9">
+  <world name="head_on_probe">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.3 0.2 -0.9</direction>
+    </light>
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+          <material><ambient>0.6 0.6 0.6 1</ambient><diffuse>0.6 0.6 0.6 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="aisle_barrier_north">
+      <static>true</static>
+      <pose>0 0.4375 0.45 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.0 0.325 0.9</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>2.0 0.325 0.9</size></box></geometry>
+          <material><ambient>0.9 0.75 0.1 1</ambient><diffuse>0.9 0.75 0.1 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="aisle_barrier_south">
+      <static>true</static>
+      <pose>0 -0.4375 0.45 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.0 0.325 0.9</size></box></geometry></collision>
+        <visual name="visual">
+          <geometry><box><size>2.0 0.325 0.9</size></box></geometry>
+          <material><ambient>0.9 0.75 0.1 1</ambient><diffuse>0.9 0.75 0.1 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="robot_1">
+      <pose>-1.5 0 0 0 0 0.0</pose>
+      <include merge="true">
+        <uri>model://turtlebot3_burger</uri>
+      </include>
+      <!-- Mirrors aruco_marker_joint in the Isaac URDF: marker plane 0.21 m
+           above the floor, centred on base_footprint, 0.12 m quad carrying the
+           full PNG (marker + white quiet zone), emissive so contrast does not
+           depend on lighting. Yaw -90 deg puts the printed top edge (corners
+           0-1, M1's robot-forward) on robot +X: unrotated, a yaw-0 robot read
+           theta=+pi/2, the same offset marker_asset.py corrects in Isaac. -->
+      <link name="aruco_marker_link">
+        <pose>0 0 0.21 0 0 -1.5707963267948966</pose>
+        <visual name="aruco_marker">
+          <cast_shadows>false</cast_shadows>
+          <geometry><plane><normal>0 0 1</normal><size>0.12 0.12</size></plane></geometry>
+          <material>
+            <ambient>1 1 1 1</ambient>
+            <diffuse>1 1 1 1</diffuse>
+            <emissive>1 1 1 1</emissive>
+            <pbr><metal>
+              <albedo_map>model://aruco_turtlebot3/materials/textures/marker_1.png</albedo_map>
+              <emissive_map>model://aruco_turtlebot3/materials/textures/marker_1.png</emissive_map>
+              <roughness>1.0</roughness><metalness>0.0</metalness>
+            </metal></pbr>
+          </material>
+        </visual>
+      </link>
+      <joint name="aruco_marker_joint" type="fixed">
+        <parent>base_link</parent>
+        <child>aruco_marker_link</child>
+      </joint>
+    </model>
+    <model name="robot_2">
+      <pose>1.5 0 0 0 0 3.141592653589793</pose>
+      <include merge="true">
+        <uri>model://turtlebot3_burger</uri>
+      </include>
+      <!-- Mirrors aruco_marker_joint in the Isaac URDF: marker plane 0.21 m
+           above the floor, centred on base_footprint, 0.12 m quad carrying the
+           full PNG (marker + white quiet zone), emissive so contrast does not
+           depend on lighting. Yaw -90 deg puts the printed top edge (corners
+           0-1, M1's robot-forward) on robot +X: unrotated, a yaw-0 robot read
+           theta=+pi/2, the same offset marker_asset.py corrects in Isaac. -->
+      <link name="aruco_marker_link">
+        <pose>0 0 0.21 0 0 -1.5707963267948966</pose>
+        <visual name="aruco_marker">
+          <cast_shadows>false</cast_shadows>
+          <geometry><plane><normal>0 0 1</normal><size>0.12 0.12</size></plane></geometry>
+          <material>
+            <ambient>1 1 1 1</ambient>
+            <diffuse>1 1 1 1</diffuse>
+            <emissive>1 1 1 1</emissive>
+            <pbr><metal>
+              <albedo_map>model://aruco_turtlebot3/materials/textures/marker_2.png</albedo_map>
+              <emissive_map>model://aruco_turtlebot3/materials/textures/marker_2.png</emissive_map>
+              <roughness>1.0</roughness><metalness>0.0</metalness>
+            </metal></pbr>
+          </material>
+        </visual>
+      </link>
+      <joint name="aruco_marker_joint" type="fixed">
+        <parent>base_link</parent>
+        <child>aruco_marker_link</child>
+      </joint>
+    </model>
+    <model name="overhead_camera">
+      <static>true</static>
+      <pose>0 0 3.0 0 1.5707963267948966 1.5707963267948966</pose>
+      <link name="link">
+        <sensor name="overhead_camera" type="camera">
+          <always_on>true</always_on>
+          <update_rate>30</update_rate>
+          <topic>camera/image_raw</topic>
+          <gz_frame_id>overhead_camera</gz_frame_id>
+          <camera>
+            <horizontal_fov>1.5703182</horizontal_fov>
+            <image><width>1280</width><height>960</height><format>R8G8B8</format></image>
+            <clip><near>0.1</near><far>10</far></clip>
+          </camera>
+        </sensor>
+      </link>
+    </model>
+  </world>
+</sdf>
