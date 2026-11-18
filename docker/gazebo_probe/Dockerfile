@@ -23,7 +23,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libgl1-mesa-dri \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip3 install --no-cache-dir --break-system-packages "pydantic>=2.7"
+# requests/Pillow: M5 imports reasoning.vlm, whose backends import requests at
+# module load even under the mock backend (stage D). Installed live into the
+# running probe container on 2026-11-19; not rebuilt.
+RUN pip3 install --no-cache-dir --break-system-packages "pydantic>=2.7" "requests>=2.32" "Pillow>=10.0"
 
 # Fail the build if apt OpenCV lacks the aruco API M1's detection.py uses.
 RUN python3 -c "import cv2; assert hasattr(cv2, 'aruco'); assert hasattr(cv2.aruco, 'DetectorParameters_create'); print('cv2', cv2.__version__, 'aruco ok')"

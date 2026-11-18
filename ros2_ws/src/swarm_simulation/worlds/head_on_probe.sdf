@@ -1,5 +1,6 @@
 <?xml version="1.0" ?>
-<!-- Gazebo Harmonic probe, stage B: head-on corridor from
+<!-- Gazebo Harmonic probe, stages B-D (robots from models/gz_burger_robot_N,
+     per-robot topics, see scripts/gz_make_robot_models.py): head-on corridor from
      isaac/config/scenarios/head_on_deadlock.yaml (spawns x=-1.5 yaw 0 and
      x=+1.5 yaw pi; 0.55 m x 2.0 m corridor centred at x=0, built like
      scenario_builder._author_aisle_barrier on a 1.2 m nominal aisle: blocks
@@ -62,7 +63,7 @@
     <model name="robot_1">
       <pose>-1.5 0 0 0 0 0.0</pose>
       <include merge="true">
-        <uri>model://turtlebot3_burger</uri>
+        <uri>model://gz_burger_robot_1</uri>
       </include>
       <!-- Mirrors aruco_marker_joint in the Isaac URDF: marker plane 0.21 m
            above the floor, centred on base_footprint, 0.12 m quad carrying the
@@ -95,7 +96,7 @@
     <model name="robot_2">
       <pose>1.5 0 0 0 0 3.141592653589793</pose>
       <include merge="true">
-        <uri>model://turtlebot3_burger</uri>
+        <uri>model://gz_burger_robot_2</uri>
       </include>
       <!-- Mirrors aruco_marker_joint in the Isaac URDF: marker plane 0.21 m
            above the floor, centred on base_footprint, 0.12 m quad carrying the
@@ -131,7 +132,8 @@
       <link name="link">
         <sensor name="overhead_camera" type="camera">
           <always_on>true</always_on>
-          <update_rate>30</update_rate>
+          <!-- 5 Hz for stages C/D: llvmpipe RTF 0.83 vs 0.285 at 30 Hz -->
+          <update_rate>5</update_rate>
           <topic>camera/image_raw</topic>
           <gz_frame_id>overhead_camera</gz_frame_id>
           <camera>
