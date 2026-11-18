@@ -141,12 +141,12 @@ The full unit suite was not run (memory constraint on the host).
 
 `scripts/reverse_obstacle_replay.py` now adds a third re-grounding: guard plus shortening at the default minimum and back-off. Its output looks like `| shorten: shortened <robot>:<obstacle>:<from>-><to>; ...` or `| shorten: still refused`.
 
-- **Input:** every bundle with `orchestrator.overlaid.yaml` under `/Users/tuanhdangdinh/Documents/vgu-vlm-swarm-evidence-2026-11-16` (read-only), 277 bundles.
+- **Input:** every bundle with `orchestrator.overlaid.yaml` under the evidence directory `vgu-vlm-swarm-evidence-2026-11-16` (read-only, outside the repo), 277 bundles.
 - **Output:** 52 rows. "Off" reproduces live in every row.
 
 ### 6.1 Results
 
-**Refused commands under the guard alone: 17.** These are the 14 October S1b commands of the predecessor report, plus m5V `95066420`, the scripted safety test sfT `1a205fbd`, and two v4 per-cluster commands (`v4pcs_pos27` `5d51cf8d`, `v4pcs_pos26` `98ff87f6`).
+**Refused commands under the guard alone: 17.** These are the 14 refusals of the predecessor report (13 October S1b commands and m5V `95066420`), plus the scripted safety test sfT `1a205fbd`, and two v4 per-cluster commands (`v4pcs_pos27` `5d51cf8d`, `v4pcs_pos26` `98ff87f6`).
 
 | | Commands | Blocked legs |
 |---|---|---|
@@ -177,25 +177,49 @@ The full unit suite was not run (memory constraint on the host).
 | `a3bbc017` r3 | → 0.591 | contact after 0.978 m |
 | `f06c33b3` r2, r4 | → 1.036, 1.135 | untested and robot-level false positive |
 | `c417cbff` r1 | → 0.641 | the one command-level false positive |
-| v4pcs `5d51cf8d` r1, r4 | → 1.046, 0.899 | GT not examined |
-| v4pcs `98ff87f6` r3 | → 0.680 | GT not examined |
+| v4pcs `5d51cf8d` r1, r4 | → 1.046, 0.899 | not in §8.5 |
+| v4pcs `98ff87f6` r3 | → 0.680 | not in §8.5 |
 
-Recorded outcomes are from the predecessor report's §8.5. The v4pcs GT was not examined.
+Recorded outcomes are from the predecessor report's §8.5; section 6.3 measures the cut portion directly.
 
-- **October subset (the 14 commands of §8.5):** 8 shortened and 6 still refused. With back-off 0 it would be 10 and 4: arithmetic on the recorded `clear_m` values, consistent with the script.
+- **The 14 refusals of §8.5:** 8 shortened and 6 still refused (October only: 8 and 5). With back-off 0 it would be 10 and 4: arithmetic on the recorded `clear_m` values, consistent with the script.
 - **Where cuts end:** every cut that has a recorded contact distance ends before it by at least 0.117 m (`93100ae3`). For `d374802a` the GT minimum gap's position along the run was not extracted.
 
 ### 6.2 Counting Basis
 
-- This report counts on the predecessor report's basis: §8.5–8.6, 20 blocked legs over the 14 October refusals, 6 robot-level false positives, plus the newer bundles found here.
-- The task brief's figures ("29 legs, 15 false positives") use a basis that was not available to reconcile and are not used here.
+- **Per involved robot (the brief's "29 legs"):** the replay has 29 `s1b_*` rows with a refused verdict, one per involved robot of the 13 October refused commands; every one became an 8 s wait. With shortening on, 16 of them would run (9 cut, 7 unmodified because their own leg was clear) and 13 would still wait.
+- **Per blocked leg (the predecessor report's basis):** 20 blocked legs over its 14 refusals, 6 robot-level false positives.
+- The brief's "15 false positives" could not be reproduced from either basis.
+
+### 6.3 Ground Truth Over the Cut Portion
+
+The criterion was fixed before the gaps were printed. A cut leg **passes** when the minimum URDF-footprint gap to every authored box, over the recorded run up to the cut distance, is at least 0.05 m (the declared margin). It **fails** below that. It is **untested** when the live run stopped short of the cut.
+
+Method: `_physical` from the replay script, given the cut distance instead of the live one. `--contact-root` is this worktree (`isaac/vgu_sim/contact_geometry.py`, model `urdf_footprint_v1`). Ad hoc runner, not committed.
+
+| Leg | Cut (m) | Moved to (m) | Min gap (m) | Verdict |
+|---|---|---|---|---|
+| `c417cbff` r1 | 0.641 | 0.645 | 0.0773 | pass |
+| `8bf906be` r5 | 0.742 | 0.740 | 0.0803 | pass |
+| `93100ae3` r3 | 0.626 | 0.625 | 0.0922 | pass |
+| `a3bbc017` r3 | 0.591 | 0.588 | 0.0693 | pass |
+| `f06c33b3` r2 | 1.036 | 1.033 | 0.0616 | pass |
+| v4pcs `5d51cf8d` r1 | 1.046 | 1.044 | 0.1035 | pass |
+| v4pcs `5d51cf8d` r4 | 0.899 | 0.900 | 0.1229 | pass |
+| `d374802a` r2 | 1.167 | 1.164 | **0.0147** | **fail** (under the margin, above the 0.005 m contact threshold) |
+| `ede6d209` r3 | 1.057 | 0.618 | 0.2427 | untested |
+| `09647748` r3 | 1.101 | 0.065 | 0.3997 | untested |
+| `f06c33b3` r4 | 1.135 | 0.497 | 0.3471 | untested |
+| v4pcs `98ff87f6` r3 | 0.680 | 0.586 | 0.1027 | untested |
+
+Result: 7 pass, 1 fail, 4 untested out of 12 cut legs. The default was **not** retuned after seeing this. `d374802a` r2 alone would need a larger back-off; the owner should set the value with this table in view.
 
 ---
 
 ## 7. Limits
 
-- **Not validated live.** No VM run. No GT check of any shortened leg as dispatched.
-- **Both values are implementer's choices pending owner confirmation:** `reverse_min_useful_m` 0.5 and `reverse_shorten_backoff_m` 0.1. The back-off rests on four GT legs.
+- **Not validated live.** No VM run. Section 6.3 checks only the first `cut` metres of the recorded 1.3 m runs, not a dispatched cut leg (no end-of-leg deceleration, same start drift).
+- **Both values are implementer's choices pending owner confirmation:** `reverse_min_useful_m` 0.5 and `reverse_shorten_backoff_m` 0.1. The back-off rests on four GT legs, and section 6.3 shows one cut leg (`d374802a` r2) still below the margin at 0.1 m.
 - **Physical stopping is not modelled.** The cut assumes M4's odometry-closed backup stops at the dispatched distance from the snapshot pose. M4 overshoot, the snapshot-to-handover drift and the chassis rear extent are covered only by the back-off.
 - **Inherited from the guard:** square-cornered growth, declared walls over open arms, undeclared barriers unseen, and `junction_clear` recede legs not covered.
 - **Does a shortened reverse still resolve the deadlock?** Shorter backups open less room. This was not evaluated; the minimum is a usefulness floor, not a resolution guarantee.

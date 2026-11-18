@@ -15,7 +15,10 @@ For every decision artifact of each bundle given whose decided strategy is
    this tree, with the artifact's own grounding params, the bundle's scenario
    geometry and static obstacles, and the snapshot goals: guard off (must
    reproduce the live actions, M5's `plan_id` aside) and guard on (the
-   verdict). Only derived-mode artifacts re-ground.
+   verdict). Only derived-mode artifacts re-ground. A refused decision is
+   re-grounded a third time with `reverse_obstacle_shorten` on at its default
+   minimum and back-off (2026-11-19, docs/reports/2026-11-19-reverse-guard-
+   shortening.md): `| shorten: shortened ...` or `| shorten: still refused`.
 3. Physical record per reversing robot: M4's last published status for the
    command (`m4.log`), and from ground truth the distance moved from the
    pose at M4's handover (`handoff guard ... reason=handover sim_t=`) until
