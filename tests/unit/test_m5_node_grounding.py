@@ -83,6 +83,22 @@ def test_startup_logs_both_obstacle_guards_when_on(node_env, tmp_path):  # noqa:
     assert line.endswith("escort_obstacle_guard=True reverse_obstacle_guard=True")
 
 
+def test_startup_logs_reverse_shortening_when_on(node_env, tmp_path):  # noqa: F811
+    path = tmp_path / "rag.yaml"
+    path.write_text(
+        "grounding:\n  mode: derived\n  reverse_obstacle_guard: true\n"
+        "  reverse_obstacle_shorten: true\n",
+        encoding="utf-8",
+    )
+    node = _node(node_env, tmp_path, grounding_params_path=str(path),
+                 stage2_retreat_selection=False)
+    [line] = node.get_logger().matching("grounding mode=")
+    assert line.endswith(
+        "reverse_obstacle_guard=True reverse_obstacle_shorten=True reverse_min_useful_m=0.5"
+        " reverse_shorten_backoff_m=0.1"
+    )
+
+
 def test_startup_applies_and_logs_a_per_scenario_band(node_env, tmp_path):  # noqa: F811
     path = tmp_path / "rag.yaml"
     path.write_text("grounding:\n  mode: derived\n", encoding="utf-8")

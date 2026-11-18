@@ -15,7 +15,10 @@ For every decision artifact of each bundle given whose decided strategy is
    this tree, with the artifact's own grounding params, the bundle's scenario
    geometry and static obstacles, and the snapshot goals: guard off (must
    reproduce the live actions, M5's `plan_id` aside) and guard on (the
-   verdict). Only derived-mode artifacts re-ground.
+   verdict). Only derived-mode artifacts re-ground. A refused decision is
+   re-grounded a third time with `reverse_obstacle_shorten` on at its default
+   minimum and back-off (2026-11-19, docs/reports/2026-11-19-reverse-guard-
+   shortening.md): `| shorten: shortened ...` or `| shorten: still refused`.
 3. Physical record per reversing robot: M4's last published status for the
    command (`m4.log`), and from ground truth the distance moved from the
    pose at M4's handover (`handoff guard ... reason=handover sim_t=`) until
@@ -236,6 +239,24 @@ def replay(bundle: Path, contact: Any) -> list[str]:
             else:
                 tags = [t for t in on.get("degradations", []) if "reverse_hits_obstacle" in t]
                 verdict = "refused: " + "; ".join(t.split(":", 1)[1] for t in tags)
+                # Shortening (2026-11-19): what the same decision grounds to
+                # with `reverse_obstacle_shorten` on at its default minimum
+                # and back-off.
+                shortened = _reground(
+                    artifact,
+                    config,
+                    params.model_copy(
+                        update={"reverse_obstacle_guard": True, "reverse_obstacle_shorten": True}
+                    ),
+                )
+                cuts = [
+                    t.split(":", 1)[1]
+                    for t in shortened.get("degradations", [])
+                    if t.startswith("reverse=shortened:")
+                ]
+                verdict += " | shorten: " + (
+                    "shortened " + "; ".join(cuts) if cuts else "still refused"
+                )
         command_id = live.get("command_id", "")
         for robot_id, distance_m in legs:
             handover = re.search(

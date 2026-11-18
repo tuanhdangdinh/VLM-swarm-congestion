@@ -181,6 +181,34 @@ class GroundingParams(BaseModel):
     # recede phases are not covered. False (default): never checked, and
     # kept out of every dump.
     reverse_obstacle_guard: bool = False
+    # Reverse guard shortening (owner approval 2026-11-15; report
+    # docs/reports/2026-11-19-reverse-guard-shortening.md): with
+    # `reverse_obstacle_guard` also on, a blocked backup leg is cut to the
+    # length the same sweep clears (`ReverseObstacleHit.clear_m`) less
+    # `reverse_shorten_backoff_m`, floored to the millimetre, when that is at
+    # least `reverse_min_useful_m`, and the
+    # cut leg is re-swept; any leg below the minimum keeps the strict
+    # refusal for the whole reverse. Tag `reverse=shortened:<robot>:
+    # <obstacle>:<from>-><to>`. False (default): no effect, both keys kept
+    # out of every dump.
+    reverse_obstacle_shorten: bool = False
+    # 0.5 m is `backup_band_m`'s default floor, the shortest backup derived
+    # grounding ever dispatches for a yield; it exceeds the 0.45 m safety
+    # radius (`min_distance_m`), so one robot's backup alone moves it out of
+    # a nose-to-nose latch, and `MIN_BACKUP_M` (0.3 m, below which a backup
+    # "does not open the aisle at all"). Implementer's choice, pending owner
+    # confirmation.
+    reverse_min_useful_m: float = Field(default=0.5, gt=0)
+    # Taken off `clear_m` before the minimum test. `clear_m` is where the
+    # grown footprint MEETS the grown box, and on the October ground truth
+    # (docs/reports/2026-11-15-escort-obstacle-guard.md section 8.5) the
+    # bodies touched within about 0.02 m of that point (d374802a r2,
+    # 9cf93ebe r2, ea23b1a7 r1, 93100ae3 r3): snapshot-to-handover pose drift
+    # and the TurtleBot3 chassis rear (0.102 m behind base_link, wider than
+    # half_width_m) eat the 0.05 m declared margin. 0.1 m restores that
+    # margin over the observed spread. Implementer's choice, pending owner
+    # confirmation.
+    reverse_shorten_backoff_m: float = Field(default=0.1, ge=0)
 
     @model_validator(mode="after")
     def _check_bands(self) -> "GroundingParams":
@@ -229,6 +257,10 @@ class GroundingParams(BaseModel):
             data.pop("escort_obstacle_guard", None)
         if not data.get("reverse_obstacle_guard"):
             data.pop("reverse_obstacle_guard", None)
+        if not data.get("reverse_obstacle_shorten"):
+            data.pop("reverse_obstacle_shorten", None)
+            data.pop("reverse_min_useful_m", None)
+            data.pop("reverse_shorten_backoff_m", None)
         return data
 
 
