@@ -2,8 +2,9 @@
 
 Under `GroundingParams.reverse_obstacle_shorten` (read only with
 `reverse_obstacle_guard` on), each blocked leg is cut to its
-`ReverseObstacleHit.clear_m` floored to the millimetre when that reaches
-`reverse_min_useful_m`, and the cut legs are re-swept; one leg short of the
+`ReverseObstacleHit.clear_m` less `reverse_shorten_backoff_m`, floored to the
+millimetre, when that reaches `reverse_min_useful_m`, and the cut legs are
+re-swept; one leg short of the
 minimum keeps today's strict refusal for the whole reverse. Report:
 docs/reports/2026-11-19-reverse-guard-shortening.md.
 
@@ -94,10 +95,23 @@ def test_legacy_mode_ignores_shortening():
 # ---- the rule ----
 
 
-def test_blocked_leg_is_cut_to_its_clear_length_when_room_reaches_minimum():
+def test_blocked_leg_is_cut_to_clear_length_less_backoff_when_room_reaches_minimum():
     case = CASES[ONE_BLOCKED]
     command = _ground(case, _shorten(case))
+    assert _reverse_legs(command) == [("robot_2", 1.167), ("robot_4", 1.3)]
+
+
+def test_blocked_leg_is_cut_to_its_clear_length_when_backoff_zero():
+    case = CASES[ONE_BLOCKED]
+    command = _ground(case, _shorten(case, reverse_shorten_backoff_m=0.0))
     assert _reverse_legs(command) == [("robot_2", 1.267), ("robot_4", 1.3)]
+
+
+def test_reverse_is_refused_when_backoff_takes_a_leg_below_minimum():
+    case = CASES[BLOCKED]
+    # robot_4 clears 0.305 m: 0.305 >= 0.3, but 0.305 - 0.1 is not.
+    command = _ground(case, _shorten(case, reverse_min_useful_m=0.3))
+    assert command == _ground(case, _guard(case))
 
 
 def test_reverse_is_refused_when_room_is_below_minimum():
@@ -117,8 +131,8 @@ def test_one_unrepairable_leg_refuses_the_whole_reverse():
 
 def test_every_blocked_leg_is_cut_when_all_reach_minimum():
     case = CASES[BLOCKED]
-    command = _ground(case, _shorten(case, reverse_min_useful_m=0.3))
-    assert _reverse_legs(command) == [("robot_4", 0.305), ("robot_5", 0.843)]
+    params = _shorten(case, reverse_min_useful_m=0.3, reverse_shorten_backoff_m=0.0)
+    assert _reverse_legs(_ground(case, params)) == [("robot_4", 0.305), ("robot_5", 0.843)]
 
 
 def test_clear_reverse_is_unchanged_when_shorten_on():
@@ -127,11 +141,12 @@ def test_clear_reverse_is_unchanged_when_shorten_on():
 
 
 @pytest.mark.parametrize(
-    ("name", "minimum"), [(ONE_BLOCKED, 0.5), (BLOCKED, 0.3)]
+    ("name", "minimum", "backoff"), [(ONE_BLOCKED, 0.5, 0.1), (BLOCKED, 0.3, 0.0)]
 )
-def test_shortened_legs_have_no_hit_on_resweep(name, minimum):
+def test_shortened_legs_have_no_hit_on_resweep(name, minimum, backoff):
     case = CASES[name]
-    command = _ground(case, _shorten(case, reverse_min_useful_m=minimum))
+    params = _shorten(case, reverse_min_useful_m=minimum, reverse_shorten_backoff_m=backoff)
+    command = _ground(case, params)
     assert reverse_obstacle_hits(_reverse_legs(command), _frame(case), _obstacles(), _MARGIN) == []
 
 
@@ -144,7 +159,8 @@ def test_shortened_leg_stays_within_one_millimetre_under_the_clear_length():
             list(original.items()), _frame(case), _obstacles(), _MARGIN
         )
     }
-    command = _ground(case, _shorten(case, reverse_min_useful_m=0.3))
+    params = _shorten(case, reverse_min_useful_m=0.3, reverse_shorten_backoff_m=0.0)
+    command = _ground(case, params)
     for robot_id, cut_m in _reverse_legs(command):
         assert hits[robot_id] - 0.001 < cut_m <= hits[robot_id]
 
@@ -156,7 +172,7 @@ def test_shortened_leg_carries_its_own_tag():
     case = CASES[ONE_BLOCKED]
     command = _ground(case, _shorten(case))
     assert command["degradations"] == [
-        "reverse=shortened:robot_2:obstacle_5:1.3->1.267",
+        "reverse=shortened:robot_2:obstacle_5:1.3->1.167",
         "grounding=dynamic_arms:lane:x",
     ]
 
@@ -235,12 +251,19 @@ def test_params_dump_omits_shortening_keys_when_off():
     dump = GroundingParams(reverse_obstacle_guard=True).model_dump(mode="json")
     assert "reverse_obstacle_shorten" not in dump
     assert "reverse_min_useful_m" not in dump
+    assert "reverse_shorten_backoff_m" not in dump
 
 
 def test_params_dump_carries_shortening_keys_when_on():
     dump = GroundingParams(reverse_obstacle_shorten=True).model_dump(mode="json")
     assert dump["reverse_obstacle_shorten"] is True
     assert dump["reverse_min_useful_m"] == 0.5
+    assert dump["reverse_shorten_backoff_m"] == 0.1
+
+
+def test_backoff_must_not_be_negative():
+    with pytest.raises(ValidationError):
+        GroundingParams(reverse_shorten_backoff_m=-0.01)
 
 
 def test_min_useful_distance_must_be_positive():
@@ -253,7 +276,11 @@ def test_fragments_turn_on_guard_and_shortening_over_the_kit_grounding_file(tmp_
     guard = yaml.safe_load(FRAGMENT.read_text(encoding="utf-8"))
     shorten = yaml.safe_load(SHORTEN_FRAGMENT.read_text(encoding="utf-8"))
     assert shorten == {
-        "grounding": {"reverse_obstacle_shorten": True, "reverse_min_useful_m": 0.5}
+        "grounding": {
+            "reverse_obstacle_shorten": True,
+            "reverse_min_useful_m": 0.5,
+            "reverse_shorten_backoff_m": 0.1,
+        }
     }
     merged = {
         **base,
@@ -265,6 +292,7 @@ def test_fragments_turn_on_guard_and_shortening_over_the_kit_grounding_file(tmp_
     off = load_grounding_source(KIT_BASE).params
     assert on.reverse_obstacle_shorten is True
     assert on.reverse_min_useful_m == 0.5
+    assert on.reverse_shorten_backoff_m == 0.1
     assert (
         on.model_copy(
             update={"reverse_obstacle_guard": False, "reverse_obstacle_shorten": False}

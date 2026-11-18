@@ -95,6 +95,7 @@ def test_startup_logs_reverse_shortening_when_on(node_env, tmp_path):  # noqa: F
     [line] = node.get_logger().matching("grounding mode=")
     assert line.endswith(
         "reverse_obstacle_guard=True reverse_obstacle_shorten=True reverse_min_useful_m=0.5"
+        " reverse_shorten_backoff_m=0.1"
     )
 
 

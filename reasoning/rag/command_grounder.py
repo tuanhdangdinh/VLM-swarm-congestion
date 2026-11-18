@@ -405,13 +405,14 @@ def _reverse_obstacle_verdict(
     if not hits or not params.reverse_obstacle_shorten:
         return _ReverseGuardVerdict(hits, {})
     # `clear_m` is the centre's travel to the face of the box ALREADY grown
-    # by half_width + retreat_box_margin_m, so cutting the leg there keeps
-    # the full margin; 0.0 (starts inside, heading deeper) never reaches the
-    # minimum. Any leg short of the minimum keeps the strict refusal, with
-    # the original hits, for the whole reverse.
+    # by half_width + retreat_box_margin_m; 0.0 (starts inside, heading
+    # deeper) never reaches the minimum. On ground truth the bodies touched
+    # near that point anyway, hence the back-off (see GroundingParams). Any
+    # leg short of the minimum keeps the strict refusal, with the original
+    # hits, for the whole reverse.
     shortened: dict[str, tuple[ReverseObstacleHit, float]] = {}
     for hit in hits:
-        cut_m = _floor_mm(hit.clear_m)
+        cut_m = _floor_mm(hit.clear_m - params.reverse_shorten_backoff_m)
         if cut_m < params.reverse_min_useful_m:
             return _ReverseGuardVerdict(hits, {})
         shortened[hit.robot_id] = (hit, cut_m)

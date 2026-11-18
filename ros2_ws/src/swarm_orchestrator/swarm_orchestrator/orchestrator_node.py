@@ -720,6 +720,8 @@ class OrchestratorNode(Node):
             + (
                 " reverse_obstacle_shorten=True"
                 f" reverse_min_useful_m={self._grounding.params.reverse_min_useful_m:g}"
+                " reverse_shorten_backoff_m="
+                f"{self._grounding.params.reverse_shorten_backoff_m:g}"
                 if self._grounding.params.reverse_obstacle_shorten
                 else ""
             )
