@@ -236,6 +236,24 @@ def replay(bundle: Path, contact: Any) -> list[str]:
             else:
                 tags = [t for t in on.get("degradations", []) if "reverse_hits_obstacle" in t]
                 verdict = "refused: " + "; ".join(t.split(":", 1)[1] for t in tags)
+                # Shortening (2026-11-19): what the same decision grounds to
+                # with `reverse_obstacle_shorten` on at its default minimum
+                # and back-off.
+                shortened = _reground(
+                    artifact,
+                    config,
+                    params.model_copy(
+                        update={"reverse_obstacle_guard": True, "reverse_obstacle_shorten": True}
+                    ),
+                )
+                cuts = [
+                    t.split(":", 1)[1]
+                    for t in shortened.get("degradations", [])
+                    if t.startswith("reverse=shortened:")
+                ]
+                verdict += " | shorten: " + (
+                    "shortened " + "; ".join(cuts) if cuts else "still refused"
+                )
         command_id = live.get("command_id", "")
         for robot_id, distance_m in legs:
             handover = re.search(
