@@ -17,6 +17,8 @@ face is 0.260 m behind robot_1); one at (-0.7, 1.5) does not.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -48,6 +50,12 @@ IDS = ["robot_1", "robot_2"]
 ON_LINE = StaticObstacleInput(obstacle_id="obstacle_9", x=-0.7, y=0.0, size_x_m=0.1, size_y_m=0.1)
 OFF_LINE = StaticObstacleInput(obstacle_id="obstacle_9", x=-0.7, y=1.5, size_x_m=0.1, size_y_m=0.1)
 TAG = "yield=infeasible:backout_hits_obstacle:robot_1:obstacle_9:0.260"
+# sha256 of the key-off outputs computed on `main` (0f1111d), before the key
+# existed: the command for every obstacle set, and the plan verifier's output
+# for a yield plan and for no plan.
+MAIN_COMMAND_SHA256 = "9ba9dff952292403a904ff53deeaae8898dea70fecafacbbad48b7c45a882818"
+MAIN_VERIFY_PLAN_SHA256 = "63c2f70b6f44c96b5edf2f862b21e9329db49ab8a387b65d6a7dae7a841abd53"
+MAIN_VERIFY_DEFAULT_SHA256 = "0ec2645aad926146bf07da78d0577cfeaf290c6c1842abe25e258b1211247574"
 
 
 def _decision(**updates: Any) -> CongestionDecision:
@@ -124,6 +132,26 @@ def _plan_decision() -> CongestionDecision:
             ProposedPlanLeg(robot_id="robot_1", action="yield"),
             ProposedPlanLeg(robot_id="robot_2", action="cross"),
         ]
+    )
+
+
+def _sha256(obj: Any) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
+
+
+def test_guard_off_command_matches_main_for_every_obstacle_set():
+    for params in (_params(), _params(yield_backout_obstacle_guard=False)):
+        for obstacles in ((ON_LINE,), (OFF_LINE,), ()):
+            assert _sha256(_ground(params, obstacles)) == MAIN_COMMAND_SHA256
+
+
+def test_guard_off_plan_verifier_matches_main():
+    params = _params(yield_backout_obstacle_guard=False)
+    plan = _verify(params, _plan_decision()).model_dump(mode="json")
+    default = _verify(params, _decision()).model_dump(mode="json")
+    assert (_sha256(plan), _sha256(default)) == (
+        MAIN_VERIFY_PLAN_SHA256,
+        MAIN_VERIFY_DEFAULT_SHA256,
     )
 
 
