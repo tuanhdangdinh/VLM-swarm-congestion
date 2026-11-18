@@ -23,6 +23,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from swarm_orchestrator.reasoning_pipeline import load_grounding_source, yield_refusal_fan_out
 
 from reasoning.rag.command_grounder import (
@@ -225,6 +227,56 @@ def test_plan_verifier_keeps_the_yield_plan_when_guard_off():
     verified = _verify(_params(), decision)
     assert verified.provenance == "vlm_verbatim"
     assert plan_matches_dispatch(verified.legs, _ground(_params(), decision=decision), IDS)
+
+
+def _aliased_decision() -> CongestionDecision:
+    return _decision(
+        strategy="priority_override",
+        yield_robot=None,
+        proposed_plan=[
+            ProposedPlanLeg(robot_id="robot_1", action="yield"),
+            ProposedPlanLeg(robot_id="robot_2", action="cross"),
+        ],
+    )
+
+
+def _ground_aliased(params: GroundingParams) -> dict[str, Any]:
+    frame = _frame()
+    return ground_reasoner_result(
+        _result(_aliased_decision()),
+        robot_positions={s.robot_id: (s.x, s.y) for s in frame.robots},
+        geometry=_geometry(),
+        static_obstacles=(ON_LINE,),
+        yield_feasibility_mode="off",
+        snapshot=frame,
+        params=params,
+        priorities={"robot_2": 5},
+    )
+
+
+def test_aliased_yield_dispatch_refuses_with_waits_and_tag_when_guard_on():
+    command = _ground_aliased(_params(yield_backout_obstacle_guard=True))
+    assert [a["action"] for a in command["actions"]] == ["temporary_wait", "temporary_wait"]
+    assert TAG in command["degradations"]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="plan audit gates on decision.strategy == 'yield' and never sees an aliased "
+    "yield (priority_override); see report 'Known limits found in review'",
+)
+def test_plan_audit_agrees_with_dispatch_for_aliased_yield_when_guard_on():
+    params = _params(yield_backout_obstacle_guard=True)
+    verified = verify_and_repair_plan(
+        _aliased_decision(),
+        _frame(),
+        geometry=_geometry(),
+        static_obstacles=(ON_LINE,),
+        yield_feasibility_mode="off",
+        grounding_params=params,
+        priorities={"robot_2": 5},
+    )
+    assert plan_matches_dispatch(verified.legs, _ground_aliased(params), IDS)
 
 
 def test_default_plan_waits_every_robot_when_guard_on():

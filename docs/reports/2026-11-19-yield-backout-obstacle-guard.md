@@ -137,3 +137,21 @@ The full suite was not run (memory limit on the host).
 **Reading:** no recorded derived yield would have been refused. Only one unique decision runs on a declared geometry, the case this guard targets, so the replay says little about false positives or catches there. The 22 non-reproduced rows only show that today's grounder, key on or off, sweeps clear.
 
 Before the key is enabled in any kit, run a live or scripted validation take on a declared-geometry scene with a box behind the yielder.
+
+## Known limits found in review (2026-11-19)
+
+**Do not enable `yield_backout_obstacle_guard` in a scored or live run until the audit gap below is decided.**
+
+**Plan audit misses aliased yields (reproduced).** With the key on, a strategy that dispatch resolves into a yield (`priority_override`; by code reading also `convoy` and the `junction_clear` no-candidates fallback) is refused by dispatch: two `temporary_wait` actions with tag `yield=infeasible:backout_hits_obstacle:robot_1:obstacle_9:0.260`. The new plan-audit block in `_plan_problems` (`reasoning/rag/command_grounder.py`, gated on `decision.strategy == "yield"`) never sees the aliased yield, so `verify_and_repair_plan` returns the model's yield/cross plan verbatim and `plan_matches_dispatch` is False. With the key off the same input agrees. Reproduced for `priority_override` (head-on scene of the test file, `yield_robot=None`, `priorities={"robot_2": 5}`); `convoy` and the `junction_clear` fallback are read from code only. This is not a motion-safety hole, since dispatch still refuses; it is an audit/record disagreement. Pinned by `test_aliased_yield_dispatch_refuses_with_waits_and_tag_when_guard_on` (passes) and `test_plan_audit_agrees_with_dispatch_for_aliased_yield_when_guard_on` (strict xfail, flags when fixed).
+
+**Fix routes (owner decision):**
+
+1. Thread `priorities` and `goal_references` into `_plan_problems`.
+2. Widen `_plan_yield_verdict` / `_plan_dispatch_outcome` beyond the swap + footprint domain.
+
+**Other limits:**
+
+- **`goal_references` omission in the audit block.** Plausible from code, not reproduced in a 13x13 grid search.
+- **Candidate choice.** Dispatch checks the model-chosen candidate; the audit helpers use `candidates[0]`. The back-out distance is the same (read from code).
+- **Offline refusal classes.** `benchmarks/vlm_bench/grounder_offline.py` `_CLASS_RE` will split offline refusal classes per robot, obstacle and distance for the new reason text.
+- **Merge with `fix/reverse-guard-shorten`.** Conflicts in four files (`maneuver_geometry.py`, `orchestrator_node.py`, `test_m5_node_grounding.py`, `docs/implementation_notes.md`), all both-sides-added; resolve by keeping both. A merged tree has not been test-run.
