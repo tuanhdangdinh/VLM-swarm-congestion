@@ -23,8 +23,6 @@ import math
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from swarm_orchestrator.reasoning_pipeline import load_grounding_source, yield_refusal_fan_out
 
 from reasoning.rag.command_grounder import (
@@ -260,11 +258,6 @@ def test_aliased_yield_dispatch_refuses_with_waits_and_tag_when_guard_on():
     assert TAG in command["degradations"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="plan audit gates on decision.strategy == 'yield' and never sees an aliased "
-    "yield (priority_override); see report 'Known limits found in review'",
-)
 def test_plan_audit_agrees_with_dispatch_for_aliased_yield_when_guard_on():
     params = _params(yield_backout_obstacle_guard=True)
     verified = verify_and_repair_plan(
@@ -277,6 +270,38 @@ def test_plan_audit_agrees_with_dispatch_for_aliased_yield_when_guard_on():
         priorities={"robot_2": 5},
     )
     assert plan_matches_dispatch(verified.legs, _ground_aliased(params), IDS)
+
+
+def test_plan_audit_refuses_aliased_yield_for_the_backout_hit_when_guard_on():
+    params = _params(yield_backout_obstacle_guard=True)
+    verified = verify_and_repair_plan(
+        _aliased_decision(),
+        _frame(),
+        geometry=_geometry(),
+        static_obstacles=(ON_LINE,),
+        yield_feasibility_mode="off",
+        grounding_params=params,
+        priorities={"robot_2": 5},
+    )
+    assert verified.provenance != "vlm_verbatim"
+    assert "backout_hits_obstacle" in (verified.rejection_reason or "") + " ".join(
+        edit.reason for edit in verified.edits
+    )
+
+
+def test_non_aliased_yield_audit_ignores_priorities_when_guard_on():
+    params = _params(yield_backout_obstacle_guard=True)
+    without = _verify(params, _plan_decision())
+    with_priorities = verify_and_repair_plan(
+        _plan_decision(),
+        _frame(),
+        geometry=_geometry(),
+        static_obstacles=(ON_LINE,),
+        yield_feasibility_mode="off",
+        grounding_params=params,
+        priorities={"robot_2": 5},
+    )
+    assert with_priorities.model_dump(mode="json") == without.model_dump(mode="json")
 
 
 def test_default_plan_waits_every_robot_when_guard_on():

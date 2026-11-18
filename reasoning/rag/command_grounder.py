@@ -4591,6 +4591,7 @@ def _plan_problems(
     plan_yield_verdict: _PlanYieldVerdict | None = None,
     off_lane_holds: Sequence[str] = (),
     queued_crossers: Sequence[str] = (),
+    priorities: Mapping[str, int] | None = None,
 ) -> list[tuple[int, str]]:
     """Leg-by-leg feasibility audit, reusing M3's existing grounding checks.
 
@@ -4646,6 +4647,9 @@ def _plan_problems(
         queued_crossers: Robots dispatch holds as added queued crossers
             (`queued_crosser_outcome(...).added`); any leg but `cross` on one
             fails with a `QUEUED_CROSSER_PREFIX` reason. Empty adds no check.
+        priorities: M5's registry priorities, read only by the yield back-out
+            guard audit to resolve a `priority_override` / `convoy` alias as
+            dispatch does; None (the default) resolves no `priority_override`.
 
     Returns:
         `(index, reason)` pairs into `legs` for every leg that fails a check;
@@ -4826,16 +4830,23 @@ def _plan_problems(
                 if legs[i].robot_id in involved and legs[i].action == "reverse":
                     problems.append((i, reason))
 
+    backout_alias = (
+        resolve_strategy_alias(decision, snapshot, geometry=geometry, priorities=priorities)
+        if grounding_params is not None and grounding_params.yield_backout_obstacle_guard
+        else None
+    )
+    backout_decision = backout_alias.decision if backout_alias is not None else decision
     if (
-        decision.strategy == "yield"
+        backout_decision.strategy == "yield"
         and yield_idx
         and grounding_params is not None
         and grounding_params.yield_backout_obstacle_guard
     ):
         # Dispatch refuses the whole yield into the wait fan-out when the
-        # yielder's back-out leg is blocked, so every yield leg fails.
+        # yielder's back-out leg is blocked, so every yield leg fails; an
+        # aliased strategy is resolved first, as dispatch grounds its yield.
         outcome = _resolve_yield_outcome(
-            decision,
+            backout_decision,
             snapshot,
             positions,
             geometry,
@@ -5644,6 +5655,7 @@ def _repair_plan(
     plan_yield_verdict: _PlanYieldVerdict | None = None,
     off_lane_holds: Sequence[str] = (),
     queued_crossers: Sequence[str] = (),
+    priorities: Mapping[str, int] | None = None,
 ) -> tuple[list[ProposedPlanLeg] | None, list[PlanEdit]]:
     """Breadth-first minimal repair toward `default_by_robot`.
 
@@ -5696,6 +5708,8 @@ def _repair_plan(
         queued_crossers: Robots dispatch holds as added queued crossers,
             forwarded to `_plan_problems` and editable here; a substitute of
             one's leg to `cross` carries the `QUEUED_CROSSER_PREFIX` reason.
+        priorities: M5's registry priorities, forwarded to `_plan_problems`
+            for the yield back-out guard's alias resolution.
 
     Returns:
         `(repaired_legs, edits)` for the minimal repair found, or
@@ -5728,6 +5742,7 @@ def _repair_plan(
                 plan_yield_verdict,
                 off_lane_holds,
                 queued_crossers,
+                priorities=priorities,
             )
         )
 
@@ -6188,6 +6203,7 @@ def verify_and_repair_plan(
         plan_yield_verdict,
         off_lane_holds,
         queued_crossers,
+        priorities=priorities,
     ):
         return VerifiedPlan(legs=legs, provenance="vlm_verbatim", plan_completed_legs=completed)
 
@@ -6208,6 +6224,7 @@ def verify_and_repair_plan(
         plan_yield_verdict=plan_yield_verdict,
         off_lane_holds=off_lane_holds,
         queued_crossers=queued_crossers,
+        priorities=priorities,
     )
     if repaired is None:
         # As the view refusal above: a retry refusal or a reroute reports its

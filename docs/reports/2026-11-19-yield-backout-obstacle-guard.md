@@ -140,14 +140,20 @@ Before the key is enabled in any kit, run a live or scripted validation take on 
 
 ## Known limits found in review (2026-11-19)
 
-**Do not enable `yield_backout_obstacle_guard` in a scored or live run until the audit gap below is decided.**
+**Do not enable `yield_backout_obstacle_guard` in a scored or live run until the owner has reviewed this branch, including the fix below.**
 
-**Plan audit misses aliased yields (reproduced).** With the key on, a strategy that dispatch resolves into a yield (`priority_override`; by code reading also `convoy` and the `junction_clear` no-candidates fallback) is refused by dispatch: two `temporary_wait` actions with tag `yield=infeasible:backout_hits_obstacle:robot_1:obstacle_9:0.260`. The new plan-audit block in `_plan_problems` (`reasoning/rag/command_grounder.py`, gated on `decision.strategy == "yield"`) never sees the aliased yield, so `verify_and_repair_plan` returns the model's yield/cross plan verbatim and `plan_matches_dispatch` is False. With the key off the same input agrees. Reproduced for `priority_override` (head-on scene of the test file, `yield_robot=None`, `priorities={"robot_2": 5}`); `convoy` and the `junction_clear` fallback are read from code only. This is not a motion-safety hole, since dispatch still refuses; it is an audit/record disagreement. Pinned by `test_aliased_yield_dispatch_refuses_with_waits_and_tag_when_guard_on` (passes) and `test_plan_audit_agrees_with_dispatch_for_aliased_yield_when_guard_on` (strict xfail, flags when fixed).
+**Plan audit missed aliased yields (reproduced, fixed 2026-11-19).** With the key on, a strategy that dispatch resolves into a yield (`priority_override`; by code reading also `convoy` and the `junction_clear` no-candidates fallback) is refused by dispatch: two `temporary_wait` actions with tag `yield=infeasible:backout_hits_obstacle:robot_1:obstacle_9:0.260`. The plan-audit block in `_plan_problems` was gated on `decision.strategy == "yield"`, so `verify_and_repair_plan` returned the model's yield/cross plan verbatim and `plan_matches_dispatch` was False. Fix: `_plan_problems` and `_repair_plan` take an optional keyword `priorities` (default None), which `verify_and_repair_plan` forwards. Only when the key is on, the audit block resolves the decision with `resolve_strategy_alias` (on the grounding view's decision and geometry, as `_plan_dispatch_outcome` does) and runs the same `_resolve_yield_outcome` / `_yield_backout_obstacle_hit` predicate on the alias-resolved yield, so every yield leg fails with the back-out refusal reason. With the key off the block is skipped, as before; a non-aliased yield resolves to itself. Tests: `test_plan_audit_agrees_with_dispatch_for_aliased_yield_when_guard_on` (xfail removed, passes), `test_plan_audit_refuses_aliased_yield_for_the_backout_hit_when_guard_on`, `test_non_aliased_yield_audit_ignores_priorities_when_guard_on`; the sha256 key-off pins pass unchanged.
 
-**Fix routes (owner decision):**
+**Still open after the fix:**
 
-1. Thread `priorities` and `goal_references` into `_plan_problems`.
-2. Widen `_plan_yield_verdict` / `_plan_dispatch_outcome` beyond the swap + footprint domain.
+Review offered two routes: thread `priorities` and `goal_references` into `_plan_problems`, or widen `_plan_yield_verdict` / `_plan_dispatch_outcome` beyond the swap + footprint domain. The fix takes the first route for `priorities` only.
+
+- **`convoy`.** Same code path, but not tested: on this branch, dispatch of a `convoy` decision in the test scene gives `strategy=unsupported:convoy` with two waits (checked with the key on). The frame has no goals, and `convoy` needs a platoon of at least two robots plus the yielder. That `main` behaves the same is inferred, not run.
+- **Aliased plan without a `yield` leg.** Checked: a `priority_override` plan `robot_2: cross`, `robot_1: wait` is repaired to two waits and `plan_matches_dispatch` holds.
+- **Candidate-option probes.** `_probe_flags` (`derive_candidate_options`) calls `_plan_problems` without `priorities`, so with the key on a `priority_override` probe still skips the guard, while a `convoy` probe now goes through alias resolution and the guard (consistent with dispatch; a key-on change outside `verify_and_repair_plan`).
+- **`junction_clear` no-candidates fallback.** Not checked; the audit block keys on yield legs and alias resolution only.
+- **`goal_references`** is still not passed to `_resolve_yield_outcome` in the audit block; see "Other limits".
+- **Alias order.** Dispatch resolves the alias before the grounding view; the audit resolves it on the view's decision and geometry, like `_plan_dispatch_outcome`. Inferred equal for a declared geometry; not checked on a dynamic view.
 
 **Other limits:**
 
