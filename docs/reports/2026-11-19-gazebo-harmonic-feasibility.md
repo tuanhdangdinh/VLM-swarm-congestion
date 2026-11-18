@@ -5,6 +5,7 @@
 **Revision history:**
 
 - Initial draft: stages A–D measured in one session (one closed-loop run), porting estimate.
+- Rev 2 (2026-11-19, 02:05 +07): M1 anomaly root-caused. robot_1's final arrival in stage D is downgraded to unverified (wheel-odometry drift). Command ids added.
 
 **Branch:** `exp/gazebo-harmonic-probe` (local, not pushed), forked from `demo/campaign-kits` @ `52b4275`.
 **Plan:** `docs/superpowers/plans/2026-11-19-gazebo-harmonic-probe.md`.
@@ -26,12 +27,18 @@ this Mac without a GPU.
 - This was a single run, so it shows the loop is possible. It says nothing about how
   reliably it works.
 
+**Correction (Rev 2).** robot_1's final "goal reached" in stage D is **not verified**. It rests
+only on Nav2 success over DiffDrive wheel odometry. Wheel odometry drifts badly when the robot
+is in contact with a wall, and in Gazebo the odometry is not ground truth. See the M1 Anomaly
+section below. robot_2's arrival is confirmed by M1. A probe-file fix is needed before any
+further closed-loop runs: publish odometry from the true pose.
+
 | Question | Answer | Evidence |
 |---|---|---|
 | 1. Two-robot head-on scene headless with our stack | **Yes.** Two namespaced Burgers, each with lidar, odom, `cmd_vel_safe` and its own Nav2, on sim clock. Both Nav2 stacks went active, and the robots met and stalled mid-corridor. | Stage C |
 | 2. Overhead camera → `/camera/image_raw` → M1 detects markers | **Yes.** 100 % both-marker detection (1026/1026 frames), position error ≤ 1.0 cm, heading error 0. Renderer is **llvmpipe** (software), not a GPU. | Stage B |
 | 3. Real-time factor | Static scene: **0.285** with the full-rate camera, **0.83** with the camera at 5 Hz, **0.99** with no camera subscriber. Full loop (camera at 5 Hz, two lidars, two Nav2 stacks): **0.51–0.61**. | Stages B, C |
-| 4. Closed loop to stall trigger and dispatched command | **Yes, with the scripted mock decision** (`config/mock_decisions/head_on_yield.json`). The run went stall trigger → M3 grounding `ok` → M4 dispatch → yield and escort → robot_2 at its goal. A second trigger then led M3 to reject a yield and ground a `reroute` → robot_1 at its goal. | Stage D |
+| 4. Closed loop to stall trigger and dispatched command | **Yes, with the scripted mock decision** (`config/mock_decisions/head_on_yield.json`). The run went stall trigger → M3 grounding `ok` → M4 dispatch → yield and escort → robot_2 at its goal (confirmed by M1). A second trigger then led M3 to reject a yield and ground a `reroute`. robot_1's later 'goal succeeded' is **unverified** (odometry drift, see the M1 Anomaly section). | Stage D |
 | 5. Porting work | About 57 % of `isaac/vgu_sim` (about 2,900 of 5,100 lines) is reusable as is. About 2,200 lines need a rewrite, mostly the runner, scenario builder and ROS graph wiring. The repo's existing Gazebo assets were empty stubs. | Porting estimate (inferred) |
 
 ---
@@ -241,10 +248,21 @@ Nothing was hand-published. The grounding and safety checks stayed active throug
 6. **Second grounding.** M3 rejected the yield
    (`park point needs a 2.599 m backup, outside band [0.5, 2.0] m`). It grounded a
    `reroute` for robot_1 and `temporary_wait` for robot_2.
-7. **Resolution.** robot_1 reached its goal: `bt_navigator: Goal succeeded`, with TF at
-   (2.42, −0.04).
+7. **Resolution: unverified.** Nav2 reported `bt_navigator: Goal succeeded` for robot_1,
+   with odometry TF at (2.42, −0.04). That TF is wheel odometry, not ground truth, and the
+   arrival is **not verified** (see the M1 Anomaly section).
 
-**Anomaly found (not investigated).**
+**Command traceability.** M3 rejecting a yield that needs a 2.6 m backup, which is outside
+the [0.5, 2.0] m band, and grounding a reroute instead is the expected grounder behaviour.
+
+| Trigger | Request | Command id | robot_1 | robot_2 |
+|---|---|---|---|---|
+| 1 | `3d6500d0e32646fa83a26e22542aab70` | `3d6500d0e32646fa83a26e22542aab70-yield` | `yield` | `temporary_wait` |
+| 2 | `fc527ae592e941a09b281e10e54749d9` | `fc527ae592e941a09b281e10e54749d9-reroute` | `reroute` | `temporary_wait` |
+
+The decision artifacts are in `ros2_ws/log/probe/<request>.json`, which is gitignored.
+
+**Anomaly found** (root cause in the M1 Anomaly section below).
 
 - At the end, M1 reported robot_1 STALE at (−2.36, −2.01), while TF put it at (2.42, −0.04).
 - M5 accepted the arrival as `check=stale_estimate`.
@@ -316,10 +334,97 @@ reading file headers, imports and grep hits, not every line.
 
 ---
 
+## M1 Anomaly: Root Cause (2026-11-19)
+
+**Symptom.** At the end of stage D, M1 reported robot_1 STALE at (−2.36, −2.01). The odometry
+TF had it at (2.42, −0.04), next to its goal. M5 accepted the arrival as
+`check=stale_estimate`.
+
+**Verdict.** M1 behaved as designed. The "truth" was wrong.
+
+- M1 kept robot_1's last-seen pose. That pose is where the marker leaves the bottom edge of
+  the image.
+- The comparison value was wheel odometry, not ground truth. `/robot_N/odom` and its TF come
+  from the DiffDrive plugin's wheel integration, and that integration drifts badly when a
+  robot is in contact with a wall.
+- The cause is in the probe's robot models, **not in M1**. `swarm_perception` was not changed.
+
+**Hypothesis (b), wrong homography or false detection: refuted.**
+
+- M1 was within 1 cm at ten static off-axis poses, which is the resolution of the pose script:
+  - (1.5, 1.0), (−1.0, −1.5), (2.5, 0) and (2.42, −0.04);
+  - the four corners (±2.6, ±1.9);
+  - (−2.36, −2.01), and (0, 1.5) at yaw 90°.
+- The signs of x and y are both correct.
+- robot_1 is detected at its goal pose (`frame_goal_242_m004.png`).
+- No spurious robot_1 detection occurred in the whole session.
+
+**Hypotheses (a) and (d), STALE as the last-seen pose at the image edge: confirmed as a
+mechanism.**
+
+- At x = −2.36, M1 still detects the marker at y = −2.03.
+- From y = −2.05 it reports STALE and holds (−2.36, −2.03).
+- The reported point (−2.36, −2.01) is pixel ≈ (98, 941). The marker's lower edge is then at
+  v ≈ 955 of 960.
+- A robot leaving the top edge froze at (−0.33, +2.01) in the same way.
+- Frames: `frame_edge_m236_m201.png` (detected) and `frame_edge_m236_m210.png` (STALE).
+- The usable image extent at marker height is about ±2.79 × ±2.09 m. That is smaller than the
+  6 m ROI in y.
+
+**Wheel odometry is not truth in Gazebo: measured.**
+
+| Test | Odometry | Truth |
+|---|---|---|
+| Teleport (`set_pose`) | unchanged | moved |
+| Pushed nose-on into a barrier for about 20 s | +3.06 m | 0.36 m |
+| Forward plus turn while pressed on a barrier end (run 1) | +3.07 rad | −0.20 rad |
+| Forward plus turn while pressed on a barrier end (run 2) | +2.80 rad | ≈ 0 rad |
+| Free spin | 1.41 rad | 1.30 rad |
+
+**Inferred, not measured.** The run did not log `/perception/scene_state` or ground truth.
+
+- During the reroute, Nav2 logged `Collision Ahead - Exiting Spin`, `backup failed` and
+  `Failed to make progress`.
+- Suppose the odometry yaw was about 125° off. Then robot_1's odometry path east to
+  (2.42, −0.04) corresponds to a real path toward the lower left. That path crosses the last
+  detectable line, y ≈ −2.03, at x ≈ −2.37, which matches the STALE pose.
+
+**Hypothesis (c), occlusion: real, but elsewhere.**
+
+- The 0.9 m barriers hide robots that sit beside them. A robot at (0, 0.64) is invisible
+  (`frame_wall_occl_0_064.png`).
+- The hidden band is about 0.6 < |y| < 0.86. The corridor interior is not affected.
+
+**Fixed in this pass:**
+
+- `05728bb`: the world SDF camera `horizontal_fov` was 1.5703182, and the generator uses
+  1.5705577. The error was below 1 mm, and the fix has not been re-measured in simulation.
+- `43a93c7`: `tests/unit/test_gz_overhead_calibration.py`. It checks the homography against an
+  independent pinhole projection at 9 off-axis points, the axis directions, that the YAML
+  matches the generator, and that the SDF matches the generator. Result: 12 passed. The test
+  caught the FOV mismatch.
+
+**Not fixed: odometry.** Recommended fix:
+
+- Publish odometry and TF from the true pose with `gz-sim-odometry-publisher-system`, and turn
+  off DiffDrive's odometry and TF.
+- Check whether that plugin reports world pose or pose relative to the start. The static
+  `map→robot_N/odom` transform sits at the spawn pose, so one of the two must be adjusted to
+  agree with the other.
+- Then re-run the closed loop with ground truth logged (`gz model -m robot_1 -p`).
+
+**Note for M5 (outside the probe).** M5 accepted a `stale_estimate` arrival while the stale
+pose was about 5 m from the goal. Whether M5 should reject that case is an owner decision.
+
+**Evidence.** The helper scripts and frames are in `ros2_ws/log/probe/`, which is gitignored.
+
+---
+
 ## Next Steps If Gazebo Is Adopted
 
-1. Find the cause of the wrong M1 estimate for robot_1 on moving robots: the STALE position
-   at the end of stage D.
+1. Publish odometry and TF from the true pose: `gz-sim-odometry-publisher-system`, with
+   DiffDrive odometry and TF switched off. Then align the static `map→robot_N/odom` transform
+   to match. Re-run the closed loop with ground truth logged (see the M1 Anomaly section).
 2. Repeat the closed-loop run at least 5 times before quoting any rates.
 3. Port `scenario_builder.py` and `runner.py` to SDF generation plus a `/world/*/pose/info`
    ground-truth sampler.
@@ -341,4 +446,6 @@ blocks the work. It was **not** built or tested.
 - `7b77e99` chore: add Gazebo Harmonic probe container image
 - `3560fc1` feat: add Gazebo head-on probe world, launch and calibration
 - `1d53867` feat: add per-robot Gazebo bridges and models for head-on loop
+- `05728bb` fix: align Gazebo probe camera FOV with calibration generator
+- `43a93c7` test: check Gazebo probe calibration against pinhole projection
 - Measurement scripts and logs are in `ros2_ws/log/probe/` (gitignored).
