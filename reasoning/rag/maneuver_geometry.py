@@ -181,6 +181,17 @@ class GroundingParams(BaseModel):
     # recede phases are not covered. False (default): never checked, and
     # kept out of every dump.
     reverse_obstacle_guard: bool = False
+    # Yield back-out obstacle guard (owner approval 2026-11-15, "one
+    # manoeuvre at a time"): the same sweep and margin as
+    # `reverse_obstacle_guard`, applied to the yielder's straight back-out leg
+    # of a derived `yield` (the dispatched `backup_distance_m`, along the
+    # dispatched backup line). A blocked leg refuses the yield into the
+    # feasibility gate's wait fan-out
+    # (`yield=infeasible:backout_hits_obstacle:<robot>:<obstacle>:<clear m>`).
+    # Derived mode with a scene geometry only; pull-offs, escorts (their own
+    # key), junction recede and release legs are not covered. False
+    # (default): never checked, and kept out of every dump.
+    yield_backout_obstacle_guard: bool = False
 
     @model_validator(mode="after")
     def _check_bands(self) -> "GroundingParams":
@@ -229,6 +240,8 @@ class GroundingParams(BaseModel):
             data.pop("escort_obstacle_guard", None)
         if not data.get("reverse_obstacle_guard"):
             data.pop("reverse_obstacle_guard", None)
+        if not data.get("yield_backout_obstacle_guard"):
+            data.pop("yield_backout_obstacle_guard", None)
         return data
 
 

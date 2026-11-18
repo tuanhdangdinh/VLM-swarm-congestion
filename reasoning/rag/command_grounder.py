@@ -21,8 +21,11 @@ from reasoning.rag.escort_clearance import (
     park_clearance_suffix,
 )
 from reasoning.rag.escort_obstacles import (
+    BACKOUT_HITS_OBSTACLE_REASON,
     EscortObstacleHit,
     ReverseObstacleHit,
+    backout_hits_obstacle_reason,
+    backout_obstacle_hit,
     escort_hits_obstacle_reason,
     escort_obstacle_hits,
     escort_obstacle_margin_m,
@@ -376,6 +379,58 @@ def _reverse_obstacle_refusal(
         )
     return reverse_obstacle_hits(
         legs, snapshot, static_obstacles, escort_obstacle_margin_m(geometry, params)
+    )
+
+
+def _yield_backout_obstacle_hit(
+    snapshot: SnapshotFrame,
+    yielder_id: str,
+    passer_id: str | None,
+    backup_m: float,
+    geometry: SceneGeometry | None,
+    params: GroundingParams | None,
+    static_obstacles: Sequence[StaticObstacleInput],
+) -> ReverseObstacleHit | None:
+    # The yield back-out obstacle guard, shared by dispatch (`_ground_derived`),
+    # the default plan (`_resolve_yield_outcome`) and the plan audit
+    # (`_plan_problems`) so they cannot disagree. The leg is the one dispatch
+    # sends: `backup_m` after every clamp (every candidate of a selection
+    # shares it), along the stated backup line when dispatch states one
+    # (`backup_facing_rad`, robot faces along it while backing), else along
+    # the snapshot heading + pi, the line M4's `backup_line_hold` holds.
+    if (
+        params is None
+        or params.mode != "derived"
+        or not params.yield_backout_obstacle_guard
+        or geometry is None
+        or not static_obstacles
+    ):
+        return None
+    state = snapshot.find_robot(yielder_id)
+    if state is None:
+        return None
+    facing = (
+        backup_line_facing(snapshot, yielder_id, passer_id, geometry)
+        if params.dynamic_scene_arms
+        else None
+    )
+    heading = (facing[0] if facing is not None else state.theta) + math.pi
+    return backout_obstacle_hit(
+        yielder_id,
+        (state.x, state.y),
+        heading,
+        backup_m,
+        static_obstacles,
+        escort_obstacle_margin_m(geometry, params),
+    )
+
+
+def _yield_backout_refusal_reason(hit: ReverseObstacleHit) -> str:
+    # Opens with "yield refused:" so M5 withholds the fan-out as it does every
+    # other refused yield (`yield_refusal_fan_out`).
+    return (
+        f"yield refused: {hit.robot_id}'s back-out enters {hit.obstacle_id} after "
+        f"{hit.clear_m:.3f} m ({backout_hits_obstacle_reason(hit)})"
     )
 
 
@@ -1719,6 +1774,8 @@ DEGRADATION_TAGS: dict[str, str | None] = {
     # (yield, reverse) cannot be verified and runs as a non-spatial wait.
     "distances=unavailable": "no_snapshot",
     # Gate refusal, park point or backup/escort requirement outside its band.
+    # Also the yield back-out obstacle guard's refusal
+    # (`yield=infeasible:backout_hits_obstacle:<robot>:<obstacle>:<clear m>`).
     "yield=infeasible": "infeasible_geometry",
     # The legacy reverse template's corridor same-side refusal.
     "reverse=infeasible": "infeasible_geometry",
@@ -3286,6 +3343,22 @@ def _ground_derived(
                 f"yield=infeasible:{escort_hits_obstacle_reason(hit)}" for hit in blocked
             )
             return _reroute_yielder(result, decision, roles, degradations)
+    backout_hit = _yield_backout_obstacle_hit(
+        snapshot,
+        roles.yielder_id,
+        passer_id,
+        chosen.backup_m,
+        geometry,
+        params,
+        static_obstacles,
+    )
+    if backout_hit is not None:
+        # Refused as the feasibility gate refuses: every robot of the yield
+        # waits, no partial yield.
+        degradations.append(f"yield=infeasible:{backout_hits_obstacle_reason(backout_hit)}")
+        return _wait_fan_out(
+            result, roles.robot_ids, _yield_backout_refusal_reason(backout_hit), degradations
+        )
     actions: list[dict[str, Any]] = [
         {"robot_id": roles.yielder_id, "action": "yield", "parameters": yield_parameters}
     ]
@@ -4640,6 +4713,31 @@ def _plan_problems(
                 if legs[i].robot_id in involved and legs[i].action == "reverse":
                     problems.append((i, reason))
 
+    if (
+        decision.strategy == "yield"
+        and yield_idx
+        and grounding_params is not None
+        and grounding_params.yield_backout_obstacle_guard
+    ):
+        # Dispatch refuses the whole yield into the wait fan-out when the
+        # yielder's back-out leg is blocked, so every yield leg fails.
+        outcome = _resolve_yield_outcome(
+            decision,
+            snapshot,
+            positions,
+            geometry,
+            static_obstacles,
+            yield_feasibility_mode,
+            grounding_params,
+        )
+        if outcome.refusal_reason is not None and (
+            f"({BACKOUT_HITS_OBSTACLE_REASON}:" in outcome.refusal_reason
+        ):
+            flagged = {i for i, _ in problems}
+            for i in yield_idx:
+                if i not in flagged:
+                    problems.append((i, outcome.refusal_reason))
+
     if cross_idx:
         if not yield_idx or yield_idx[0] > cross_idx[0]:
             problems.append(
@@ -4937,7 +5035,54 @@ def _resolve_yield_outcome(
         and geometry is not None
         else None
     )
+    if reroute_reason is None and grounding_params is not None:
+        backout_refusal = _yield_backout_outcome_refusal(
+            snapshot, roles, grounding_params, geometry, static_obstacles, goal_references
+        )
+        if backout_refusal is not None:
+            return _YieldOutcome(roles, backout_refusal, False)
     return _YieldOutcome(roles, None, reroute_reason is not None, reroute_reason)
+
+
+def _yield_backout_outcome_refusal(
+    snapshot: SnapshotFrame,
+    roles: YieldRoles,
+    grounding_params: GroundingParams,
+    geometry: SceneGeometry | None,
+    static_obstacles: Sequence[StaticObstacleInput],
+    goal_references: Mapping[str, tuple[float, float]] | None,
+) -> str | None:
+    # The back-out guard on the leg dispatch would send for a yield that
+    # grounds (`_ground_derived`): the filtered selection's shared backup.
+    if (
+        grounding_params.mode != "derived"
+        or not grounding_params.yield_backout_obstacle_guard
+        or geometry is None
+        or not static_obstacles
+        or not roles.crossing_order
+    ):
+        return None
+    selection = prepare_filtered_retreat_selection(
+        snapshot,
+        roles.yielder_id,
+        roles.crossing_order,
+        grounding_params,
+        geometry=geometry,
+        static_obstacles=static_obstacles,
+        goal_references=goal_references,
+    )
+    if not selection.candidates:
+        return None
+    hit = _yield_backout_obstacle_hit(
+        snapshot,
+        roles.yielder_id,
+        roles.crossing_order[0],
+        selection.candidates[0].backup_m,
+        geometry,
+        grounding_params,
+        static_obstacles,
+    )
+    return _yield_backout_refusal_reason(hit) if hit is not None else None
 
 
 def _yield_default_actions(
