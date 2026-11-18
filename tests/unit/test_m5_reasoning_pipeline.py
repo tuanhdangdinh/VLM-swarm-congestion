@@ -1096,7 +1096,7 @@ def test_write_decision_artifact_preserves_m2_result_on_grounding_failure(tmp_pa
         type="deadlock",
         involved_robots=["robot_1", "robot_2"],
         root_cause="head-on aisle conflict",
-        strategy="robot_1 yields while robot_2 passes",
+        strategy="yield",
         justification="both robots are stopped in opposing directions",
     )
     diagnostics = ReasonerDiagnostics(
