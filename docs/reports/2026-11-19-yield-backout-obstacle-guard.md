@@ -4,7 +4,7 @@
 
 **Revision history:**
 
-- Initial draft: a default-off M3 key that sweeps the yielder's back-out leg of a derived `yield` against declared static obstacles, with unit tests. Not validated live; replay not run.
+- Initial draft: a default-off M3 key that sweeps the yielder's back-out leg of a derived `yield` against declared static obstacles, with unit tests, a key-off parity pin against `main` and an offline re-grounding replay. Not validated live.
 
 ---
 
@@ -13,7 +13,7 @@
 - **Branch:** `fix/yield-backout-obstacle-guard`, from `main` (`0f1111d`). Local commits only.
 - **Owner approval:** 2026-11-15, extend obstacle checking "one manoeuvre at a time, each with its own config key, tests and historical replay; start with yield back-outs".
 - **Origin:** the manoeuvre-coverage table in `docs/reports/2026-11-15-escort-obstacle-guard.md` section 8.2. That table lists "derived yield on a declared (non-dynamic) geometry: backup" as having no declared-box sweep.
-- **Evidence grade:** unit tests only. **Not validated live.** No VM, no API call. **Replay not run** (section 5).
+- **Evidence grade:** unit tests and an offline re-grounding replay (section 5). **Not validated live.** No VM, no API call.
 
 ---
 
@@ -25,12 +25,22 @@ When the key is on, in derived mode with a scene geometry and at least one decla
 
 - **Leg start:** the yielder's snapshot position.
 - **Leg length:** the dispatched `backup_distance_m`, after every existing clamp. Every candidate of a retreat selection shares that value, so a stage-2 letter cannot change it.
-- **Leg direction:** the snapshot heading + π, the line M4's `backup_line_hold` holds. When dispatch states a backup line (`backup_facing_rad`, under `dynamic_scene_arms`), the sweep uses that line + π instead.
+- **Leg direction:** the snapshot heading + π. When dispatch states a backup line (`backup_facing_rad`, under `dynamic_scene_arms`), the sweep uses that line + π instead.
+  - Under `dynamic_scene_arms`, `apply_backup_line_hold` marks the yield `backup_line_hold: true`, and M4 holds the straight line through its start pose (`command_bus_node.py`, verified by code reading).
+  - On a declared geometry (`dynamic_scene_arms` off) there is no line hold: M4's default backup servos toward the odom y = 0 spawn line (`grounding_view.apply_backup_line_hold` docstring and `command_bus_node.py`, verified by code reading). The straight θ + π leg is then an approximation. It is exact only when the yielder sits on its spawn line, facing its spawn heading (section 4).
 - **Test:** `escort_obstacles.segment_entry_m` against every declared box grown by `robot.half_width_m + retreat_box_margin_m` (`escort_obstacle_margin_m`), with the same start-inside rule. The new function is `escort_obstacles.backout_obstacle_hit`.
 
 When the leg is blocked, the yield is refused in the feasibility gate's shape (`_wait_fan_out`). Every robot of the yield (`roles.robot_ids`) gets a `temporary_wait` with `requested_strategy: yield`. The reason reads `yield refused: <robot>'s back-out enters <obstacle> after <clear> m (backout_hits_obstacle:...)`. Because the reason opens with `yield refused:`, M5 withholds the fan-out (`yield_refusal_fan_out`), as it does every other refused yield.
 
 The command carries the tag `yield=infeasible:backout_hits_obstacle:<robot>:<obstacle>:<clear m, 3 dp>`. The `yield=infeasible` prefix is already registered in `DEGRADATION_TAGS` (cause `infeasible_geometry`). Only a comment was added there.
+
+Tag and reason consumers checked (by `grep`):
+
+- `grounding_provenance.yield_refusal_fan_out` and `summarize_yield_grounding` key on the `yield refused:` reason, so the fan-out is withheld (tested).
+- `empty_reroute_fallback` matches only reroutes, so it does not fire.
+- `reasoning_pipeline._DEGRADATION_PHRASES` maps the `yield=infeasible:` prefix to "no retreat fit the scene geometry".
+- `scripts/s1b_episode_stats.py:71` and `scripts/strategy_regret.py:693` bucket the tag by its `yield=infeasible` prefix.
+- The regex in `scripts/s1b_guard_counterfactual.py:61` (`yield=infeasible:yield refused: ...`) does not match the new tag.
 
 The guard does not re-assign the yield to another robot. A swap would need the partner's own selection and sweep; this change does not build one.
 
@@ -46,12 +56,14 @@ The same predicate (`_yield_backout_obstacle_hit`) is called in three places, so
 
 Other changes:
 
-- M5's startup line gains ` yield_backout_obstacle_guard=True` only when the key is on (`orchestrator_node.py`).
+- M5's startup line gains ` yield_backout_obstacle_guard=True` only when the key is on (`orchestrator_node.py`; test `test_startup_logs_the_yield_backout_obstacle_guard_when_on` in `tests/unit/test_m5_node_grounding.py`).
+- The README key table lists the new key.
+- `scripts/yield_backout_obstacle_replay.py` is the replay (section 5).
 - Overlay `config/grounding/yield_backout_obstacle_guard.fragment.yaml` sets the one key. No pinned grounding file was edited.
 
 ## 3. Tests
 
-New file: `tests/unit/test_yield_backout_obstacle_guard.py`, 17 tests. The scene is the two-robot head-on from `test_command_grounder_derived.py`:
+New file: `tests/unit/test_yield_backout_obstacle_guard.py`, 19 tests. The scene is the two-robot head-on from `test_command_grounder_derived.py`:
 
 - robot_1 yields from (−0.3, 0.0), facing +x, and backs up 1.489 m along −x;
 - a 0.1 m box at (−0.7, 0.0) is on that line, with its grown face 0.260 m behind robot_1;
@@ -59,6 +71,7 @@ New file: `tests/unit/test_yield_backout_obstacle_guard.py`, 17 tests. The scene
 
 | Behaviour | Test |
 |---|---|
+| Key off: output identical to `main` (`0f1111d`): sha256 of the command for the on-line, off-line and no-obstacle sets, and of the plan verifier's output, computed on `main` and pinned | `test_guard_off_command_matches_main_for_every_obstacle_set`, `test_guard_off_plan_verifier_matches_main` |
 | Key off: `False` and absent give the same command | `test_guard_false_grounds_the_same_command_as_guard_absent` |
 | Key off: the blocked yield still dispatches | `test_guard_off_dispatches_the_blocked_yield` |
 | Clear leg: unchanged with the key on | `test_clear_leg_dispatches_unchanged_when_guard_on`, `test_guard_without_obstacles_dispatches_unchanged` |
@@ -71,14 +84,14 @@ Each file was run on its own:
 
 | File | Result |
 |---|---|
-| `test_yield_backout_obstacle_guard.py` (new) | 17 passed |
+| `test_yield_backout_obstacle_guard.py` (new) | 19 passed |
 | `test_reverse_obstacle_guard.py` | 29 passed |
 | `test_escort_obstacle_guard.py` | 35 passed |
-| `test_command_grounder_derived.py` (legacy-matrix digest pin) | 68 passed |
+| `test_command_grounder_derived.py` (its digest pin covers legacy mode only, which never reaches the guard) | 68 passed |
 | `test_command_grounder.py` | 74 passed |
 | `test_dynamic_grounding.py` | 65 passed |
 | `test_junction_clear_grounding.py` | 78 passed |
-| `test_m5_node_grounding.py` | 22 passed |
+| `test_m5_node_grounding.py` (one new startup-line test) | 23 passed |
 
 The full suite was not run (memory limit on the host).
 
@@ -101,14 +114,26 @@ The full suite was not run (memory limit on the host).
 
 **Inferred, not verified:**
 
-- **M4's line on a declared geometry.** That M4 backs the yielder along its start heading there (`backup_line_hold`, as `grounding_view.backup_follows_retreat` describes). Without line hold, the 2026-11-15 report says the backup servos toward the odom spawn line. That could leave the robot off the swept line.
-- **The plan audit's escort/park filter.** The audit calls `_resolve_yield_outcome` without `goal_references`, so its filter may keep a candidate that dispatch drops. In that case dispatch reroutes while the audit expects a refusal. The plan audit has the same gap today for the reroute verdict.
+- **M4's path on a declared geometry.** Without line hold, M4 servos toward the odom spawn line (section 1). How far the real path leaves the swept θ + π line has not been measured. A yielder off its spawn line or heading can curve into a box the sweep misses, or away from one it flags.
+- **The plan audit's escort/park filter.** The new `_plan_problems` block calls `_resolve_yield_outcome` without `goal_references`; `_plan_problems` does not receive them. With `escort_park_clearance` on, the audit's filter can then keep a candidate that dispatch drops. In that case dispatch reroutes while the audit expects a refusal. This gap is new to this block: `_plan_dispatch_outcome` does pass `goal_references`.
 - **Box geometry.** The sweep uses square-cornered box growth, the same as the reverse guard. That growth is a known source of robot-level false positives (2026-11-15 report, section 8).
 
 **No M4 backstop:** M4's backup still bypasses the collision monitor.
 
 ## 5. Historical Replay
 
-**Replay not run.** `scripts/reverse_obstacle_replay.py` selects `reverse` decisions and reads M4/GT records for reverse legs. Adapting it to yields would mean a new selection, re-grounding with stage-2 labels, and GT windows for the backup leg. That does not fit in a few minutes, so it was not attempted. The read-only evidence at `vgu-vlm-swarm-evidence-2026-11-16` was not opened.
+**Script:** `scripts/yield_backout_obstacle_replay.py`, a re-grounding-only sibling of `scripts/escort_obstacle_replay.py`. It reads no M4 or GT records. For each recorded derived yield (strategy `yield`, `convoy` or `priority_override`, with a dispatched `yield` action), it re-grounds the stored decision on this tree twice: key off, which must reproduce the live yield action, and key on, which gives the verdict.
 
-Before the key is enabled in any kit, a replay should re-ground every recorded derived yield on a scene with declared boxes, with the key off and on.
+**Input:** read-only, `/Users/tuanhdangdinh/Documents/vgu-vlm-swarm-evidence-2026-11-16`. It covers all 218 bundles whose `orchestrator.overlaid.yaml` declares a static obstacle (from 279 bundles). Run on 2026-11-19 in one process; it took a few seconds.
+
+| Result | Rows |
+|---|---|
+| Derived yields replayed | 48, in 32 bundles. Three rows are the demo package's copies of `hoD_t01_a1` `f40c0537` and `m5D_t01_a1` `03bba450` and `a15f3fc5`, so 45 are unique. |
+| On a declared (non-dynamic) geometry | 2 rows, both `hoD_t01_a1` `f40c0537` and its copy. robot_2's backup is 1.312 m. |
+| Under a dynamic-arms view | 46 rows |
+| Key off reproduces the live yield action | 26. The other 22 differ: October `s1b_E3`–`E17`, `s1a_A1`–`A3r` and `s1r_E1`. The cause was not investigated; later grounding changes are inferred. |
+| Changed by the key on | **0**. Every row is `unchanged`. |
+
+**Reading:** no recorded derived yield would have been refused. Only one unique decision runs on a declared geometry, the case this guard targets, so the replay says little about false positives or catches there. The 22 non-reproduced rows only show that today's grounder, key on or off, sweeps clear.
+
+Before the key is enabled in any kit, run a live or scripted validation take on a declared-geometry scene with a box behind the yielder.
