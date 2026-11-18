@@ -181,6 +181,23 @@ class GroundingParams(BaseModel):
     # recede phases are not covered. False (default): never checked, and
     # kept out of every dump.
     reverse_obstacle_guard: bool = False
+    # Reverse guard shortening (owner approval 2026-11-15; report
+    # docs/reports/2026-11-19-reverse-guard-shortening.md): with
+    # `reverse_obstacle_guard` also on, a blocked backup leg is cut to the
+    # length the same sweep clears (`ReverseObstacleHit.clear_m`, floored to
+    # the millimetre) when that is at least `reverse_min_useful_m`, and the
+    # cut leg is re-swept; any leg below the minimum keeps the strict
+    # refusal for the whole reverse. Tag `reverse=shortened:<robot>:
+    # <obstacle>:<from>-><to>`. False (default): no effect, both keys kept
+    # out of every dump.
+    reverse_obstacle_shorten: bool = False
+    # 0.5 m is `backup_band_m`'s default floor, the shortest backup derived
+    # grounding ever dispatches for a yield; it exceeds the 0.45 m safety
+    # radius (`min_distance_m`), so one robot's backup alone moves it out of
+    # a nose-to-nose latch, and `MIN_BACKUP_M` (0.3 m, below which a backup
+    # "does not open the aisle at all"). Implementer's choice, pending owner
+    # confirmation.
+    reverse_min_useful_m: float = Field(default=0.5, gt=0)
 
     @model_validator(mode="after")
     def _check_bands(self) -> "GroundingParams":
@@ -229,6 +246,9 @@ class GroundingParams(BaseModel):
             data.pop("escort_obstacle_guard", None)
         if not data.get("reverse_obstacle_guard"):
             data.pop("reverse_obstacle_guard", None)
+        if not data.get("reverse_obstacle_shorten"):
+            data.pop("reverse_obstacle_shorten", None)
+            data.pop("reverse_min_useful_m", None)
         return data
 
 

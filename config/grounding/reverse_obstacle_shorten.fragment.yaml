@@ -1,0 +1,22 @@
+# Overlay FRAGMENT for M3 grounding (2026-11-19 reverse guard shortening).
+# Not a complete grounding file, and inert on its own: a kit merges it into
+# the `grounding:` section TOGETHER WITH reverse_obstacle_guard.fragment.yaml
+# (shortening is read only while reverse_obstacle_guard is true). No pinned
+# grounding file is edited.
+#
+# reverse_obstacle_shorten: true -- instead of refusing a reverse whose
+#   backup leg enters a grown declared obstacle, cut each blocked leg to the
+#   length the same sweep clears (ReverseObstacleHit.clear_m, floored to the
+#   millimetre) when that is at least reverse_min_useful_m, re-sweep the cut
+#   legs, and dispatch the reverse, tagged
+#   `reverse=shortened:<robot>:<obstacle>:<from m>-><to m>` per cut leg.
+#   If any blocked leg is shorter than the minimum, the whole reverse is
+#   refused exactly as under the guard alone (`reverse=infeasible:...`).
+# reverse_min_useful_m: 0.5 -- implementer's choice pending owner
+#   confirmation (the backup_band_m floor; above the 0.45 m safety radius).
+#   Report: docs/reports/2026-11-19-reverse-guard-shortening.md.
+#
+# tests/unit/test_reverse_guard_shortening.py pins this file.
+grounding:
+  reverse_obstacle_shorten: true
+  reverse_min_useful_m: 0.5

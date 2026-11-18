@@ -139,6 +139,9 @@ MAX_ESCORT_M = 4.0
 _FALLBACK_BACKUP_M = 1.3
 # The legacy template's wait for a substituted or non-spatial strategy.
 _LEGACY_WAIT_SEC = 8.0
+# Degradation tag of a backup leg the reverse obstacle guard cut instead of
+# refusing (`GroundingParams.reverse_obstacle_shorten`).
+REVERSE_SHORTENED_TAG = "reverse=shortened"
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -342,25 +345,26 @@ def _reverse_refusal_actions(
     ]
 
 
-def _reverse_obstacle_refusal(
-    robot_ids: Sequence[str],
-    snapshot: SnapshotFrame,
-    geometry: SceneGeometry | None,
-    params: GroundingParams | None,
-    static_obstacles: Sequence[StaticObstacleInput],
-) -> list[ReverseObstacleHit]:
-    # The reverse obstacle guard, shared by dispatch (`_ground_derived`), the
-    # default plan and the plan audit so they cannot disagree. Each robot's
-    # leg is the one `_ground_legacy` dispatches: the fixed backup after the
-    # tracked-band clamp. Without a geometry there is no footprint to sweep.
-    if (
-        params is None
-        or params.mode != "derived"
-        or not params.reverse_obstacle_guard
-        or geometry is None
-        or not static_obstacles
-    ):
-        return []
+class _ReverseGuardVerdict(NamedTuple):
+    # `refused`: the hits that refuse the whole reverse (empty = dispatch it).
+    # `shortened`: robot id -> (its original hit, the cut backup distance),
+    # non-empty only when every blocked leg was cut and the cut legs re-swept
+    # clear.
+    refused: list[ReverseObstacleHit]
+    shortened: dict[str, tuple[ReverseObstacleHit, float]]
+
+
+def _floor_mm(value_m: float) -> float:
+    # Floored, never rounded: a cut rounded up by under a millimetre would
+    # end inside the grown box and fail its own re-sweep.
+    return math.floor(value_m * 1000.0) / 1000.0
+
+
+def _reverse_guard_legs(
+    robot_ids: Sequence[str], snapshot: SnapshotFrame, geometry: SceneGeometry
+) -> list[tuple[str, float]]:
+    # Each robot's leg is the one `_ground_legacy` dispatches: the fixed
+    # backup after the tracked-band clamp.
     legs: list[tuple[str, float]] = []
     for robot_id in robot_ids:
         state = snapshot.find_robot(robot_id)
@@ -374,9 +378,88 @@ def _reverse_obstacle_refusal(
                 ),
             )
         )
-    return reverse_obstacle_hits(
-        legs, snapshot, static_obstacles, escort_obstacle_margin_m(geometry, params)
-    )
+    return legs
+
+
+def _reverse_obstacle_verdict(
+    robot_ids: Sequence[str],
+    snapshot: SnapshotFrame,
+    geometry: SceneGeometry | None,
+    params: GroundingParams | None,
+    static_obstacles: Sequence[StaticObstacleInput],
+) -> _ReverseGuardVerdict:
+    # The reverse obstacle guard, shared by dispatch (`_ground_derived`), the
+    # default plan and the plan audit so they cannot disagree. Without a
+    # geometry there is no footprint to sweep.
+    if (
+        params is None
+        or params.mode != "derived"
+        or not params.reverse_obstacle_guard
+        or geometry is None
+        or not static_obstacles
+    ):
+        return _ReverseGuardVerdict([], {})
+    legs = _reverse_guard_legs(robot_ids, snapshot, geometry)
+    margin_m = escort_obstacle_margin_m(geometry, params)
+    hits = reverse_obstacle_hits(legs, snapshot, static_obstacles, margin_m)
+    if not hits or not params.reverse_obstacle_shorten:
+        return _ReverseGuardVerdict(hits, {})
+    # `clear_m` is the centre's travel to the face of the box ALREADY grown
+    # by half_width + retreat_box_margin_m, so cutting the leg there keeps
+    # the full margin; 0.0 (starts inside, heading deeper) never reaches the
+    # minimum. Any leg short of the minimum keeps the strict refusal, with
+    # the original hits, for the whole reverse.
+    shortened: dict[str, tuple[ReverseObstacleHit, float]] = {}
+    for hit in hits:
+        cut_m = _floor_mm(hit.clear_m)
+        if cut_m < params.reverse_min_useful_m:
+            return _ReverseGuardVerdict(hits, {})
+        shortened[hit.robot_id] = (hit, cut_m)
+    cut_legs = [
+        (robot_id, shortened[robot_id][1] if robot_id in shortened else distance_m)
+        for robot_id, distance_m in legs
+    ]
+    if reverse_obstacle_hits(cut_legs, snapshot, static_obstacles, margin_m):
+        return _ReverseGuardVerdict(hits, {})
+    return _ReverseGuardVerdict([], shortened)
+
+
+def _reverse_obstacle_refusal(
+    robot_ids: Sequence[str],
+    snapshot: SnapshotFrame,
+    geometry: SceneGeometry | None,
+    params: GroundingParams | None,
+    static_obstacles: Sequence[StaticObstacleInput],
+) -> list[ReverseObstacleHit]:
+    # The hits that refuse the reverse. A reverse the guard shortens is not
+    # refused, so the default plan and the plan audit keep its reverse legs.
+    return _reverse_obstacle_verdict(
+        robot_ids, snapshot, geometry, params, static_obstacles
+    ).refused
+
+
+def _shorten_reverse_legs(
+    command: dict[str, Any], shortened: Mapping[str, tuple[ReverseObstacleHit, float]]
+) -> tuple[dict[str, Any], list[str]]:
+    # Rewrites each shortened robot's `backup_distance_m` and returns one
+    # `reverse=shortened` tag per cut leg, in action order, so a log tells a
+    # shortened reverse from a refused (`reverse=infeasible`) or untouched one.
+    actions: list[dict[str, Any]] = []
+    tags: list[str] = []
+    for action in command["actions"]:
+        cut = shortened.get(action["robot_id"]) if action["action"] == "reverse" else None
+        if cut is None:
+            actions.append(action)
+            continue
+        hit, cut_m = cut
+        from_m = action["parameters"]["backup_distance_m"]
+        actions.append(
+            {**action, "parameters": {**action["parameters"], "backup_distance_m": cut_m}}
+        )
+        tags.append(
+            f"{REVERSE_SHORTENED_TAG}:{hit.robot_id}:{hit.obstacle_id}:{from_m:g}->{cut_m:g}"
+        )
+    return {**command, "actions": actions}, tags
 
 
 _ALIASED_STRATEGIES = frozenset({"convoy", "priority_override"})
@@ -1727,6 +1810,11 @@ DEGRADATION_TAGS: dict[str, str | None] = {
     # suffix `:<robot_id>:<from>-><to>` in metres. Provenance, not a cause:
     # the clamp is M3 safety machinery, never a model output.
     "reverse=clamped_tracked_band": None,
+    # Reverse guard shortening (`GroundingParams.reverse_obstacle_shorten`):
+    # a blocked backup leg was cut to the length the obstacle sweep clears
+    # and the reverse was dispatched; suffix `:<robot_id>:<obstacle_id>:
+    # <from>-><to>` in metres. Provenance, not a cause: the reverse ran.
+    REVERSE_SHORTENED_TAG: None,
     # convoy / priority_override with no unique mapping onto the ordered
     # yield (`resolve_strategy_alias`): the legacy templates run a bounded
     # wait. Not a measurement-plan cause.
@@ -3123,13 +3211,33 @@ def _ground_derived(
         legacy = _ground_legacy(
             result, positions, geometry, static_obstacles, yield_feasibility_mode
         )
+        shortened_tags: list[str] = []
         if decision.strategy == "reverse" and snapshot is not None:
             robot_ids = resolve_robot_order(decision)
-            hits = (
-                _reverse_obstacle_refusal(robot_ids, snapshot, geometry, params, static_obstacles)
+            verdict = (
+                _reverse_obstacle_verdict(robot_ids, snapshot, geometry, params, static_obstacles)
                 if any(action["action"] == "reverse" for action in legacy["actions"])
-                else []
+                else _ReverseGuardVerdict([], {})
             )
+            hits = verdict.refused
+            if verdict.shortened:
+                legacy, shortened_tags = _shorten_reverse_legs(legacy, verdict.shortened)
+                # Belt and braces: the legs actually dispatched are re-swept;
+                # a hit here (never expected, the verdict swept the same legs)
+                # falls back to the strict refusal.
+                assert geometry is not None and params is not None
+                dispatched_legs = [
+                    (action["robot_id"], float(action["parameters"]["backup_distance_m"]))
+                    for action in legacy["actions"]
+                    if action["action"] == "reverse"
+                ]
+                if reverse_obstacle_hits(
+                    dispatched_legs,
+                    snapshot,
+                    static_obstacles,
+                    escort_obstacle_margin_m(geometry, params),
+                ):
+                    hits = [hit for hit, _ in verdict.shortened.values()]
             if hits:
                 # Refused as the same-side refusal is: every involved robot
                 # waits, one tag per blocked leg, no partial reverse.
@@ -3146,7 +3254,11 @@ def _ground_derived(
                 )
         return _with_degradations(
             legacy,
-            [*legacy.get("degradations", []), *_legacy_template_degradations(decision, legacy)],
+            [
+                *legacy.get("degradations", []),
+                *_legacy_template_degradations(decision, legacy),
+                *shortened_tags,
+            ],
         )
 
     roles = resolve_yield_roles(
