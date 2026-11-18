@@ -71,7 +71,7 @@ from the pin.
 |---|---|
 | Scoped clearing exemption | `scoped_clearing_exemption` |
 | M4 stall abort | `safety.stall_abort.enabled` |
-| Escort / reverse obstacle guards | `escort_obstacle_guard`, `reverse_obstacle_guard` |
+| Escort / reverse / yield back-out obstacle guards | `escort_obstacle_guard`, `reverse_obstacle_guard`, `yield_backout_obstacle_guard` |
 | Plan/dispatch mismatch record | `plan_dispatch_mismatch_visibility` |
 | Hold queued crossers / counter-flow yielder swap | `grounding_hold_queued_crossers`, `grounding_yield_counterflow_swap` |
 | Plan-grammar prompt rules | `prompt_plan_grammar_rules`, `prompt_plan_grammar_release_rule` |

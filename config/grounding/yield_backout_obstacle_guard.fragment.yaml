@@ -1,0 +1,24 @@
+# Overlay FRAGMENT for M3 grounding (2026-11-19 yield back-out obstacle guard).
+# Not a complete grounding file: an experiment kit merges this one key into
+# the `grounding:` section of the file it installs, leaving every other key
+# byte-identical. No pinned grounding file is edited. Independent of
+# escort_obstacle_guard.fragment.yaml and reverse_obstacle_guard.fragment.yaml;
+# a kit wanting several merges each.
+#
+# yield_backout_obstacle_guard: true -- a derived `yield`'s yielder back-out
+#   leg (snapshot pose, the dispatched backup_distance_m, along the stated
+#   backup line or else heading theta + pi) must not enter a declared static
+#   obstacle grown by robot.half_width_m + retreat_box_margin_m (the escort
+#   and reverse guards' sweep and margin). A blocked leg refuses the yield
+#   into the feasibility gate's wait fan-out (reason "yield refused: ...",
+#   tag `yield=infeasible:backout_hits_obstacle:<robot>:<obstacle>:<clear m>`);
+#   M5 withholds it as it does every refused yield. Pull-offs, junction
+#   recede and release legs are not covered. Absent or false = today's
+#   behaviour.
+#   Report: docs/reports/2026-11-19-yield-backout-obstacle-guard.md.
+#
+# A kit must assert it per episode from M5's startup line
+# (`grounding mode=... yield_backout_obstacle_guard=True`), not from the yaml.
+# tests/unit/test_yield_backout_obstacle_guard.py pins this file.
+grounding:
+  yield_backout_obstacle_guard: true

@@ -725,6 +725,11 @@ class OrchestratorNode(Node):
                 if self._grounding.params.reverse_obstacle_shorten
                 else ""
             )
+            + (
+                " yield_backout_obstacle_guard=True"
+                if self._grounding.params.yield_backout_obstacle_guard
+                else ""
+            )
             + (" plan_dispatch_mismatch_visibility=true" if self._mismatch_visibility else "")
         )
         if self._marker is not None:

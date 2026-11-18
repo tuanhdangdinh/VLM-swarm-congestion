@@ -56,6 +56,7 @@ from reasoning.vlm.models import SnapshotFrame, StaticObstacleInput
 
 ESCORT_HITS_OBSTACLE_REASON = "escort_hits_obstacle"
 REVERSE_HITS_OBSTACLE_REASON = "reverse_hits_obstacle"
+BACKOUT_HITS_OBSTACLE_REASON = "backout_hits_obstacle"
 _EPS = 1e-9
 
 
@@ -321,6 +322,59 @@ def reverse_hits_obstacle_reason(hit: ReverseObstacleHit) -> str:
         `reverse_hits_obstacle:<robot>:<obstacle>:<clear length m, 3 dp>`.
     """
     return f"{REVERSE_HITS_OBSTACLE_REASON}:{hit.robot_id}:{hit.obstacle_id}:{hit.clear_m:.3f}"
+
+
+def backout_obstacle_hit(
+    robot_id: str,
+    start_xy: tuple[float, float],
+    heading_rad: float,
+    distance_m: float,
+    static_obstacles: Sequence[StaticObstacleInput],
+    margin_m: float,
+) -> ReverseObstacleHit | None:
+    """The yielder's straight back-out leg, if its swept footprint enters a declared box.
+
+    The same sweep as `reverse_obstacle_hits` (`segment_entry_m` against the
+    boxes grown by `margin_m`, the same start-inside rule), but the caller
+    states the direction of travel, because a yield's back-out runs along
+    the dispatched backup line, which is not always the snapshot heading.
+
+    Args:
+        robot_id: The yielder.
+        start_xy: The yielder's snapshot position in metres.
+        heading_rad: World-frame direction of travel in radians.
+        distance_m: The dispatched backup distance.
+        static_obstacles: Fixed obstacles of the running scenario.
+        margin_m: Box growth (`escort_obstacle_margin_m`).
+
+    Returns:
+        The hit naming the first box the leg enters (ties: declaration
+        order), or None when the leg clears every box.
+    """
+    boxes = grown_obstacle_boxes(static_obstacles, margin_m)
+    first = _first_entry(start_xy, heading_rad, distance_m, boxes) if boxes else None
+    if first is None:
+        return None
+    return ReverseObstacleHit(
+        robot_id=robot_id,
+        obstacle_id=first[1],
+        start_xy=start_xy,
+        heading_rad=heading_rad,
+        distance_m=distance_m,
+        clear_m=first[0],
+    )
+
+
+def backout_hits_obstacle_reason(hit: ReverseObstacleHit) -> str:
+    """The `yield=infeasible:` reason for a blocked yield back-out leg.
+
+    Args:
+        hit: A hit from `backout_obstacle_hit`.
+
+    Returns:
+        `backout_hits_obstacle:<robot>:<obstacle>:<clear length m, 3 dp>`.
+    """
+    return f"{BACKOUT_HITS_OBSTACLE_REASON}:{hit.robot_id}:{hit.obstacle_id}:{hit.clear_m:.3f}"
 
 
 def obstacle_hit_suffix(hit: EscortObstacleHit) -> str:
