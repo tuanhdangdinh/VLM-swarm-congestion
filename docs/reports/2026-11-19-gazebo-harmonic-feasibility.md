@@ -7,6 +7,7 @@
 - Initial draft: stages A–D measured in one session (one closed-loop run), porting estimate.
 - Rev 2 (2026-11-19, 02:05 +07): M1 anomaly root-caused. robot_1's final arrival in stage D is downgraded to unverified (wheel-odometry drift). Command ids added.
 - Rev 3 (2026-11-19, 03:45 +07): ground-truth logger, stage D re-run scored against ground truth, true-pose odometry tried and backed out.
+- Rev 4 (2026-11-26): adoption gates measured: spawn-relative true-pose odometry (gate 1 pass), five scored head-on runs (gate 2 pass, 3 of 5), four-robot RTF (gate 3 fail against the provisional 0.28), reroute-failure root cause.
 
 **Branch:** `exp/gazebo-harmonic-probe` (local, not pushed), forked from `demo/campaign-kits` @ `52b4275`.
 **Plan:** `docs/superpowers/plans/2026-11-19-gazebo-harmonic-probe.md`.
@@ -37,6 +38,9 @@ this Mac without a GPU.
 - **The probe's answer to Q4:** the loop reliably fires, grounds and dispatches, and it resolves
   the first robot's passage. Full two-robot resolution was **not** achieved in a run that was
   checked against ground truth.
+
+**Adoption gates (Rev 4).** Gates 1 and 2 pass and gate 3 fails against the provisional 0.28
+RTF threshold. See "Adoption Gates (Rev 4)" for the verdict and the numbers.
 
 **Correction (Rev 2).** robot_1's final "goal reached" in stage D is **not verified**. It rests
 only on Nav2 success over DiffDrive wheel odometry. Wheel odometry drifts badly when the robot
@@ -498,6 +502,127 @@ gitignored.
 
 ---
 
+## Adoption Gates (Rev 4)
+
+All numbers in this section are exploratory: Gazebo Harmonic in Docker on an Apple-silicon Mac,
+software rendering, none comparable with the Isaac thesis results. Plan:
+`docs/superpowers/plans/2026-11-25-gazebo-adoption-gates.md` (`829dc1c`). Run script: `06d4567`.
+
+### Verdict
+
+- On this Mac, Gazebo is adequate for two-robot development and regression work: gates 1 and 2 pass.
+- It does not meet the proposed bar for four-robot experiments: gate 3 fails against the provisional 0.28 threshold.
+- The owner decides whether to accept the slower real-time factor (RTF), try a bigger CPU host, or keep Isaac for four-robot work.
+
+| Gate | Result | Basis (exploratory) |
+|---|---|---|
+| 1. Spawn-relative true-pose odometry | **PASS** | Sub-millimetre against ground truth, robot_2 included (spawn yaw π). M4 unchanged. |
+| 2. Two-robot head-on, ground-truth scored | **PASS** under the pre-registered rule (at least 1 of 5) | 3 of 5 runs had both robots arrive. |
+| 3. Four-robot RTF | **FAIL** against the provisional 0.28 threshold | Driving RTF about 0.176; the owner has not confirmed the threshold. |
+
+### Gate 1: Spawn-Relative True-Pose Odometry
+
+Commits `2789e25` (odometry relay) and `fbafa47` (spawn-mismatch guard).
+
+**OdometryPublisher facts (gz-sim 8.15.0, source at tag `gz-sim8_8.15.0`, `OdometryPublisher.{cc,hh}`):**
+
+- It publishes the world pose: `worldPose(this->model.Entity(), _ecm)` (cc:389). Twist is body-frame.
+- Its offsets are body-fixed and right-multiplied: `rawPose * this->offset` (cc:392). They cannot
+  express a spawn-relative frame, which needs `inverse(X_spawn) * X_world`. `rpy_offset = -spawn_yaw`
+  would fix yaw only.
+- It always publishes a TF. Without `tf_topic` it goes to `/model/<name>/pose`, so the generator
+  sets an explicit unbridged `/<id>/world_tf`.
+- Consequence: a relay node, `gz_spawn_relative_odom.py`, converts the world odometry into the
+  spawn frame and is the single writer of `/robot_N/odom` and the odom TF. DiffDrive odometry now
+  goes to the unbridged `/robot_N/wheel_odom`.
+
+**Result (run: Task 2 session, exploratory, tolerance 0.02 m / 0.02 rad).** Maximum error of
+`/robot_N/odom` (through Nav2's static `map` to `odom`) against ground truth:
+
+| Window | Robot | Max position (m) | Max yaw (rad) |
+|---|---|---|---|
+| Whole run, moving | robot_1 | 0.0004 | 0.0002 |
+| Whole run, moving | robot_2 (spawn yaw π) | 0.0006 | 0.0002 |
+| Whole run, at rest | robot_1 / robot_2 | 0.0004 / 0.0001 | 0.0001 / 0.0001 |
+
+- The check was strict enough to catch drift: DiffDrive `/robot_N/wheel_odom` read y = 3.09 m and 3.01 m after the same session, against about 0.24 m and 0.36 m of real motion.
+- One writer: `/robot_2/odom` had 1 publisher, and `/tf` had only the two relays.
+- M4's frame convention holds: robot_2 (spawn yaw π) was driven with `linear.x = +0.1`. Ground-truth x changed by −1.076 m and `/robot_2/odom` x by +1.076 m.
+- Limit: the comparison does not independently check the spawn constants, because the relay and Nav2's static TF share them. `fbafa47` adds a startup check that logs an ERROR if the first world pose differs from the configured spawn. It logged nothing in any gate 2 or gate 3 run.
+
+### Why Reroutes Failed Before Gate 1 (Rev 3 Anomaly Explained)
+
+Diagnosis from the Rev 3 re-run logs plus a controlled reproduction (Task 3, exploratory,
+no code change). The Rev 3 robot_1 failure had one root cause.
+
+- **Cause:** a heading error of about 0.20 rad (0.17 to 0.22 rad within log rounding) in
+  robot_1's DiffDrive wheel odometry. Nav2 registered live lidar returns in the map frame
+  rotated by that angle, so the south barrier face was painted as a lethal diagonal across the
+  0.55 m corridor and NavFn found no path to (2.5, 0).
+- Each `ClearEntireCostmap` was followed by a fresh scan that painted the wall again, so it was not stale marks.
+- **Reproduction** (`ComputePathToPose` to (2.5, 0), 3 attempts per case):
+
+| Case | Believed pose | Result |
+|---|---|---|
+| A4: true-pose odometry (gate 1), fresh Nav2 | truth, (−0.29, −0.12, 0.27) | 3 of 3 planned (112 poses) |
+| B0: 0.20 m lateral offset only | (−0.28, 0.08, 0.27) | 3 of 3 planned |
+| B: logged pose with +0.20 rad yaw | (−0.28, 0.08, 0.47) | 3 of 3 failed |
+
+- Heading is the only variable that closes the corridor. Only one yaw value (0.20 rad) was injected; no threshold was measured.
+- Gate 1's odometry removes the cause. No fix was needed.
+- **Not the cause:** inflation (start cell inside the free band), the map-versus-world barrier mismatch, and the M3 `no_candidates` result (a consequence of the fixed mock decision, not a cause).
+- **Unexplained:** one transient `Failed to create a plan from potential when a legal potential was found` right after a teleport, cleared by one costmap clear. A teleport artefact is not excluded.
+
+### Gate 2: Two-Robot Head-On, Ground-Truth Scored
+
+Setup (runs 1 to 5, exploratory): HEAD `fbafa47`, `gz_closed_loop.sh <dir> up head_on`, mock decision
+`head_on_yield.json`, Nav2 `localization:=static`, no change between runs. Stop rule: both robots
+within 0.35 m of goal for 10 s of wall time, or a 900 s wall cap. Scored against Gazebo ground
+truth (`score`). Pre-registered pass rule: at least 1 of 5 runs with both robots arrived.
+
+| Run (exploratory) | robot_1 GT distance | robot_2 GT distance | Both arrived | Stop | Triggers |
+|---|---|---|---|---|---|
+| 1 | 2.143 m | 0.091 m | No | cap, 902 s | 7 |
+| 2 | 0.042 m | 0.058 m | Yes | both arrived, 601 s | 4 |
+| 3 | 0.049 m | 0.099 m | Yes | both arrived, 542 s | 4 |
+| 4 | 1.745 m | 0.097 m | No | cap, 902 s | 7 |
+| 5 | 0.045 m | 0.100 m | Yes | both arrived, 422 s | 3 |
+
+- **Result: k = 3 of 5.** The gate passes. These runs only show that the loop can resolve the
+  deadlock; five runs give no success rate.
+- Per-run RTF windows (60 s) ranged 0.29 to 0.66. Minimum available host memory was 5312 MB,
+  with no aborts. No spawn-mismatch ERROR appeared in any run.
+- In every run the first request was the mock's yield and every later one was a grounded reroute
+  (M3 rejected the repeated yield).
+- **Failed runs 1 and 4:** the same signature. robot_2 arrived within the first trigger window.
+  robot_1 stalled near the south barrier (ground truth y about −0.15) with repeated Nav2
+  "Failed to make progress" (15 in run 1, 14 in run 4), and M4's Nav2 leg watchdog fired on
+  every reroute command to robot_1 (4 logged in each run). Trigger, grounding and dispatch worked.
+  Per the pre-registration this was not investigated. It is owner item 4 below.
+- Runs 2, 3 and 5 are consistent with the Task 3 expectation that gate 1's odometry removes the diagonal-wall failure. Runs 1 and 4 do not show which failure remains, because the costmap was not dumped.
+
+### Gate 3: Four-Robot Real-Time Factor
+
+Commits `1d34876` (intersection world and test) and `037dbb6` (test fix). Setup (exploratory):
+`intersection` scenario, four robots, four Nav2 stacks, camera at 5 Hz sim time, llvmpipe, Docker
+container capped at 6 CPUs (VM 7.65 GiB). RTF is the `/clock` sim advance over wall advance, run 3.
+
+| Condition (run 3, exploratory) | RTF per window | Windows |
+|---|---|---|
+| Idle, four stacks up, camera on | 0.225, 0.216 | 2 windows of 60 s wall |
+| Driving, camera on | 0.175, 0.172, 0.182 | 3 windows of about 10 to 11 s wall |
+| Camera subscriber off | 0.227, 0.225 | 2 windows of 60 s wall |
+
+- Driving mean about 0.176. Even idle (about 0.22) is below the provisional 0.28, so a longer driving window would not change the verdict.
+- The camera is not the bottleneck (0.227 with it off against 0.22 idle). What is the bottleneck was not investigated.
+- **Reference:** 0.28 is the four-robot Isaac VM figure on an NVIDIA L4 GPU host. This measurement is a Mac container with 6 CPUs and software rendering. A Linux host with more CPUs was not tested.
+- **In wall time:** a 300 sim-s scenario at RTF 0.176 takes about 28 wall-minutes.
+- M1 detected all four markers in 66 of 66 frames (100 %). Actual container peak was 2.85 GiB. No spawn-mismatch ERROR in any of the 3 runs.
+- The Isaac watchdog (`isaac.vgu_sim.cmd_vel_watchdog_node.main`) hardcodes robot_1 and robot_2, so robots 3 and 4 never got `cmd_vel_safe` in the first run. The Gazebo side uses `scripts/gz_cmd_vel_watchdog.py` instead.
+- M4 and M5 were not run in gate 3. Only the RTF and M1 detection were measured.
+
+---
+
 ## Open Questions for the Owner
 
 **1. M5 accepts a stale-estimate arrival that is 5 m from the goal.** It was not changed in
@@ -522,6 +647,23 @@ robot robot_1 arrived at base goal (2.5, 0.0) distance_m=5.26 check=stale_estima
   The reroute in stage D appears to have done the first (inferred).
 - A ported world should widen the camera's coverage in y, for example with a higher mount or a
   wider field of view. Alternatively, M3/M4 manoeuvres could be kept inside the covered area.
+
+**3. Confirm or replace the 0.28 RTF threshold (Rev 4).** It was provisional. The measured
+four-robot driving RTF was about 0.176 (idle about 0.22). Accepting the slower RTF, trying a
+Linux host with more CPUs, or keeping Isaac for four-robot work is the owner's decision.
+
+**4. robot_1's Nav2 stall near the south barrier (Rev 4).** In gate 2 runs 1 and 4, robot_1
+stalled at y about −0.15 with "Failed to make progress" after trigger, grounding and dispatch
+had worked. It was not investigated, per the pre-registration. Investigate it or not?
+
+**5. The Gazebo world lacks the map's rack walls (Rev 4).** Stale costmap marks may persist
+longer than in Isaac, because rays into open floor clear nothing. This was not checked against Isaac.
+
+**6. The fixed mock decision keeps proposing yield (Rev 4).** After robot_2 has arrived, every
+later trigger therefore becomes a reroute.
+
+**7. `scripts/gz_cmd_vel_watchdog.py` duplicates the Isaac watchdog's `main` (Rev 4).** It will
+drift if that file changes.
 
 ---
 
@@ -554,4 +696,10 @@ blocks the work. It was **not** built or tested.
 - `05728bb` fix: align Gazebo probe camera FOV with calibration generator
 - `43a93c7` test: check Gazebo probe calibration against pinhole projection
 - `f7c1a32` feat: add Gazebo ground-truth pose logger and goal scorer
+- `829dc1c` docs: add Gazebo adoption gates plan
+- `06d4567` chore: add reproducible Gazebo closed-loop run script
+- `2789e25` fix: publish spawn-relative true-pose odometry in Gazebo probe
+- `fbafa47` test: guard Gazebo odom relay against spawn mismatch
+- `1d34876` feat: add four-robot Gazebo intersection probe world
+- `037dbb6` test: check intersection goals against scenario yaml
 - Measurement scripts and logs are in `ros2_ws/log/probe/` (gitignored).

@@ -7218,6 +7218,12 @@ Rules for maintaining it:
 
 ## M6 Simulation / Isaac Sim
 
+- **2026-11-26**: **Gazebo adoption gates measured (exploratory, Mac, Docker, software rendering): gates 1 and 2 pass, gate 3 fails against the provisional 0.28 RTF.**
+  - Gate 1: spawn-relative true-pose odometry relay (`2789e25`, `fbafa47`) matches ground truth to sub-millimetre; M4 unchanged.
+  - Gate 2: 3 of 5 scored head-on runs had both robots arrive; robot_1 stalled in runs 1 and 4 (not investigated).
+  - Gate 3: four-robot driving RTF about 0.176 (`1d34876`, `037dbb6`); the threshold is unconfirmed by the owner.
+  - Gotcha: OdometryPublisher offsets are body-fixed, so a spawn-relative frame needs a relay. The Isaac cmd_vel watchdog hardcodes two robots (`scripts/gz_cmd_vel_watchdog.py` is the Gazebo copy).
+  - Evidence: `docs/reports/2026-11-19-gazebo-harmonic-feasibility.md` Rev 4; plan `829dc1c`; run script `06d4567`.
 - **2026-11-19**: **Gazebo probe: ground-truth scoring added (`f7c1a32`); stage D re-run scored against ground truth.**
   - Result: robot_2 arrived (0.227 m); robot_1 did NOT arrive (2.94 m off, 5 reroutes failed).
   - Gotcha: the ros_gz Pose_V→TFMessage bridge leaves `child_frame_id` empty. Read `gz topic --json-output` instead.
