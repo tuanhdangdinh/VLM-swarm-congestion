@@ -53,3 +53,20 @@ def test_world_to_spawn_frame_half_turn_maps_to_plus_pi():
 
 def test_relay_module_imports_without_rclpy():
     assert "rclpy" not in vars(relay)
+
+
+def test_spawn_mismatch_false_when_at_spawn():
+    assert not relay.spawn_mismatch((1.5001, 0.0, math.pi), (1.5, 0.0, math.pi))
+
+
+def test_spawn_mismatch_true_when_position_off():
+    assert relay.spawn_mismatch((1.6, 0.0, math.pi), (1.5, 0.0, math.pi))
+
+
+def test_spawn_mismatch_true_when_yaw_off_across_wrap():
+    # -pi + 0.1 is 0.1 rad from +pi, past the 0.05 rad tolerance
+    assert relay.spawn_mismatch((1.5, 0.0, -math.pi + 0.1), (1.5, 0.0, math.pi))
+
+
+def test_spawn_mismatch_false_when_yaw_within_tolerance_across_wrap():
+    assert not relay.spawn_mismatch((1.5, 0.0, -math.pi + 0.01), (1.5, 0.0, math.pi))

@@ -73,3 +73,9 @@ def test_rewrite_leaves_no_bridged_tf_topic():
     out = gen.rewrite(STOCK_SDF, "robot_2")
     assert "<tf_topic>/robot_2/tf</tf_topic>" not in out
     assert "<tf_topic>/tf</tf_topic>" not in out
+
+
+def test_rewrite_odometry_publisher_tf_goes_to_unbridged_world_tf():
+    out = gen.rewrite(STOCK_SDF, "robot_2")
+    block = _plugin_block(out, "gz::sim::systems::OdometryPublisher")
+    assert "<tf_topic>/robot_2/world_tf</tf_topic>" in block

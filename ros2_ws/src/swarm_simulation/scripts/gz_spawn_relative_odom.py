@@ -52,6 +52,27 @@ def world_to_spawn_frame(
     return (c * dx + s * dy, -s * dx + c * dy, wrap_angle(wyaw - syaw))
 
 
+def spawn_mismatch(
+    world: tuple[float, float, float],
+    spawn: tuple[float, float, float],
+    pos_tol_m: float = 0.05,
+    yaw_tol_rad: float = 0.05,
+) -> bool:
+    """Return True if a world pose is off the configured spawn pose.
+
+    Args:
+        world: Observed world pose `(x, y, yaw)` in meters/radians.
+        spawn: Configured spawn pose `(x, y, yaw)` in meters/radians.
+        pos_tol_m: Largest allowed planar distance.
+        yaw_tol_rad: Largest allowed heading difference, measured across the +/-pi wrap.
+
+    Returns:
+        True if the position or heading differs by more than its tolerance.
+    """
+    dist = math.hypot(world[0] - spawn[0], world[1] - spawn[1])
+    return dist > pos_tol_m or abs(wrap_angle(world[2] - spawn[2])) > yaw_tol_rad
+
+
 def yaw_to_quaternion(yaw: float) -> tuple[float, float, float, float]:
     """Return `(x, y, z, w)` for a rotation of `yaw` radians about +z."""
     return (0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0))
@@ -86,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
             self._child = f"{rid}/base_footprint"
             self._pub = self.create_publisher(Odometry, f"/{rid}/odom", 10)
             self._tf = TransformBroadcaster(self)
+            self._rid = rid
+            self._checked_spawn = False
             self.create_subscription(
                 Odometry, f"/{rid}/world_odom", self._on_world_odom, qos_profile_sensor_data
             )
@@ -97,9 +120,19 @@ def main(argv: list[str] | None = None) -> int:
         def _on_world_odom(self, msg: Odometry) -> None:
             p = msg.pose.pose.position
             q = msg.pose.pose.orientation
-            x, y, yaw = world_to_spawn_frame(
-                (p.x, p.y, quaternion_to_yaw(q.x, q.y, q.z, q.w)), self._spawn
-            )
+            world = (p.x, p.y, quaternion_to_yaw(q.x, q.y, q.z, q.w))
+            if not self._checked_spawn:
+                self._checked_spawn = True
+                # The spawn parameters must equal the world SDF's spawn pose and
+                # Nav2's static map -> odom; a mismatch would otherwise only show
+                # up as a silent constant offset.
+                if spawn_mismatch(world, self._spawn):
+                    self.get_logger().error(
+                        f"event=spawn_mismatch robot_id={self._rid} "
+                        f"configured_spawn={self._spawn} "
+                        f"observed_world_pose=({world[0]:.4f}, {world[1]:.4f}, {world[2]:.4f})"
+                    )
+            x, y, yaw = world_to_spawn_frame(world, self._spawn)
             qx, qy, qz, qw = yaw_to_quaternion(yaw)
 
             out = Odometry()
@@ -112,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             out.pose.pose.orientation.y = qy
             out.pose.pose.orientation.z = qz
             out.pose.pose.orientation.w = qw
+            # Covariance is copied unrotated; fine while OdometryPublisher's is all zeros.
             out.pose.covariance = msg.pose.covariance
             # Twist is body-frame, so it is the same in world and spawn frames.
             out.twist = msg.twist
