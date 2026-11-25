@@ -8,6 +8,7 @@
 - Rev 2 (2026-11-19, 02:05 +07): M1 anomaly root-caused. robot_1's final arrival in stage D is downgraded to unverified (wheel-odometry drift). Command ids added.
 - Rev 3 (2026-11-19, 03:45 +07): ground-truth logger, stage D re-run scored against ground truth, true-pose odometry tried and backed out.
 - Rev 4 (2026-11-26): adoption gates measured: spawn-relative true-pose odometry (gate 1 pass), five scored head-on runs (gate 2 pass, 3 of 5), four-robot RTF (gate 3 fail against the provisional 0.28), reroute-failure root cause.
+- Rev 4.1 (2026-11-26): final-review fixes: exploratory labels, concrete run ids, RTF methods named, GPU reference sourced, watchdog path corrected; the run script keeps the intersection scenario RTF-only.
 
 **Branch:** `exp/gazebo-harmonic-probe` (local, not pushed), forked from `demo/campaign-kits` @ `52b4275`.
 **Plan:** `docs/superpowers/plans/2026-11-19-gazebo-harmonic-probe.md`.
@@ -514,7 +515,7 @@ software rendering, none comparable with the Isaac thesis results. Plan:
 - It does not meet the proposed bar for four-robot experiments: gate 3 fails against the provisional 0.28 threshold.
 - The owner decides whether to accept the slower real-time factor (RTF), try a bigger CPU host, or keep Isaac for four-robot work.
 
-| Gate | Result | Basis (exploratory) |
+| Gate (exploratory) | Result | Basis (exploratory) |
 |---|---|---|
 | 1. Spawn-relative true-pose odometry | **PASS** | Sub-millimetre against ground truth, robot_2 included (spawn yaw π). M4 unchanged. |
 | 2. Two-robot head-on, ground-truth scored | **PASS** under the pre-registered rule (at least 1 of 5) | 3 of 5 runs had both robots arrive. |
@@ -560,9 +561,9 @@ no code change). The Rev 3 robot_1 failure had one root cause.
   rotated by that angle, so the south barrier face was painted as a lethal diagonal across the
   0.55 m corridor and NavFn found no path to (2.5, 0).
 - Each `ClearEntireCostmap` was followed by a fresh scan that painted the wall again, so it was not stale marks.
-- **Reproduction** (`ComputePathToPose` to (2.5, 0), 3 attempts per case):
+- **Reproduction** (exploratory; `ComputePathToPose` to (2.5, 0), 3 attempts per case; scripts and dumps in `ros2_ws/log/task3/`):
 
-| Case | Believed pose | Result |
+| Case (exploratory) | Believed pose | Result |
 |---|---|---|
 | A4: true-pose odometry (gate 1), fresh Nav2 | truth, (−0.29, −0.12, 0.27) | 3 of 3 planned (112 poses) |
 | B0: 0.20 m lateral offset only | (−0.28, 0.08, 0.27) | 3 of 3 planned |
@@ -575,7 +576,7 @@ no code change). The Rev 3 robot_1 failure had one root cause.
 
 ### Gate 2: Two-Robot Head-On, Ground-Truth Scored
 
-Setup (runs 1 to 5, exploratory): HEAD `fbafa47`, `gz_closed_loop.sh <dir> up head_on`, mock decision
+Setup (runs 1 to 5, exploratory; logs in `ros2_ws/log/gate2/run_<k>`, k = 1 to 5): HEAD `fbafa47`, `gz_closed_loop.sh <dir> up head_on`, mock decision
 `head_on_yield.json`, Nav2 `localization:=static`, no change between runs. Stop rule: both robots
 within 0.35 m of goal for 10 s of wall time, or a 900 s wall cap. Scored against Gazebo ground
 truth (`score`). Pre-registered pass rule: at least 1 of 5 runs with both robots arrived.
@@ -590,7 +591,7 @@ truth (`score`). Pre-registered pass rule: at least 1 of 5 runs with both robots
 
 - **Result: k = 3 of 5.** The gate passes. These runs only show that the loop can resolve the
   deadlock; five runs give no success rate.
-- Per-run RTF windows (60 s) ranged 0.29 to 0.66. Minimum available host memory was 5312 MB,
+- Per-run RTF windows ranged 0.29 to 0.66. Method: ground-truth sim time over 60 s wall windows (robot_1 ground-truth records), which differs from Gate 3's `/clock`-based `rtf.py`. Minimum available host memory was 5312 MB,
   with no aborts. No spawn-mismatch ERROR appeared in any run.
 - In every run the first request was the mock's yield and every later one was a grounded reroute
   (M3 rejected the repeated yield).
@@ -605,7 +606,7 @@ truth (`score`). Pre-registered pass rule: at least 1 of 5 runs with both robots
 
 Commits `1d34876` (intersection world and test) and `037dbb6` (test fix). Setup (exploratory):
 `intersection` scenario, four robots, four Nav2 stacks, camera at 5 Hz sim time, llvmpipe, Docker
-container capped at 6 CPUs (VM 7.65 GiB). RTF is the `/clock` sim advance over wall advance, run 3.
+container capped at 6 CPUs (VM 7.65 GiB). RTF is the `/clock` sim advance over wall advance (`rtf.py`), run 3. Logs: the Task 5 session, `ros2_ws/log/t5` (final run), `ros2_ws/log/t5_run1` and `ros2_ws/log/t5_run2` (invalid for driving), `ros2_ws/log/t5_mem`.
 
 | Condition (run 3, exploratory) | RTF per window | Windows |
 |---|---|---|
@@ -615,10 +616,10 @@ container capped at 6 CPUs (VM 7.65 GiB). RTF is the `/clock` sim advance over w
 
 - Driving mean about 0.176. Even idle (about 0.22) is below the provisional 0.28, so a longer driving window would not change the verdict.
 - The camera is not the bottleneck (0.227 with it off against 0.22 idle). What is the bottleneck was not investigated.
-- **Reference:** 0.28 is the four-robot Isaac VM figure on an NVIDIA L4 GPU host. This measurement is a Mac container with 6 CPUs and software rendering. A Linux host with more CPUs was not tested.
+- **Reference:** 0.28 is the Isaac GPU VM figure recorded in `isaac/config/scenarios/intersection_bottleneck.yaml`. This measurement is a Mac container with 6 CPUs and software rendering. A Linux host with more CPUs was not tested.
 - **In wall time:** a 300 sim-s scenario at RTF 0.176 takes about 28 wall-minutes.
 - M1 detected all four markers in 66 of 66 frames (100 %). Actual container peak was 2.85 GiB. No spawn-mismatch ERROR in any of the 3 runs.
-- The Isaac watchdog (`isaac.vgu_sim.cmd_vel_watchdog_node.main`) hardcodes robot_1 and robot_2, so robots 3 and 4 never got `cmd_vel_safe` in the first run. The Gazebo side uses `scripts/gz_cmd_vel_watchdog.py` instead.
+- The Isaac watchdog (`isaac.vgu_sim.cmd_vel_watchdog_node.main`) hardcodes robot_1 and robot_2, so robots 3 and 4 never got `cmd_vel_safe` in the first run. The Gazebo side uses `ros2_ws/src/swarm_simulation/scripts/gz_cmd_vel_watchdog.py` instead.
 - M4 and M5 were not run in gate 3. Only the RTF and M1 detection were measured.
 
 ---
@@ -649,12 +650,12 @@ robot robot_1 arrived at base goal (2.5, 0.0) distance_m=5.26 check=stale_estima
   wider field of view. Alternatively, M3/M4 manoeuvres could be kept inside the covered area.
 
 **3. Confirm or replace the 0.28 RTF threshold (Rev 4).** It was provisional. The measured
-four-robot driving RTF was about 0.176 (idle about 0.22). Accepting the slower RTF, trying a
+four-robot driving RTF was about 0.176 (idle about 0.22) (exploratory). Accepting the slower RTF, trying a
 Linux host with more CPUs, or keeping Isaac for four-robot work is the owner's decision.
 
 **4. robot_1's Nav2 stall near the south barrier (Rev 4).** In gate 2 runs 1 and 4, robot_1
-stalled at y about −0.15 with "Failed to make progress" after trigger, grounding and dispatch
-had worked. It was not investigated, per the pre-registration. Investigate it or not?
+stalled at y about −0.15 (exploratory) with "Failed to make progress" after trigger, grounding and
+dispatch had worked. It was not investigated, per the pre-registration. Investigate it or not?
 
 **5. The Gazebo world lacks the map's rack walls (Rev 4).** Stale costmap marks may persist
 longer than in Isaac, because rays into open floor clear nothing. This was not checked against Isaac.
@@ -662,7 +663,7 @@ longer than in Isaac, because rays into open floor clear nothing. This was not c
 **6. The fixed mock decision keeps proposing yield (Rev 4).** After robot_2 has arrived, every
 later trigger therefore becomes a reroute.
 
-**7. `scripts/gz_cmd_vel_watchdog.py` duplicates the Isaac watchdog's `main` (Rev 4).** It will
+**7. `ros2_ws/src/swarm_simulation/scripts/gz_cmd_vel_watchdog.py` duplicates the Isaac watchdog's `main` (Rev 4).** It will
 drift if that file changes.
 
 ---
