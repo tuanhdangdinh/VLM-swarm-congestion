@@ -3,8 +3,11 @@
 The stock turtlebot3_gazebo model publishes unscoped cmd_vel/odom/scan/tf, so
 two robots in one world collide on every topic. This copies the stock SDF once
 per robot id and rewrites topics and frame ids onto the names the Isaac side
-publishes (`/<id>/scan`, `/<id>/odom`, `<id>/odom` -> `<id>/base_footprint`,
-drive on `/<id>/cmd_vel_safe`). Lidar runs at 10 Hz like Isaac's.
+publishes (`/<id>/scan`, drive on `/<id>/cmd_vel_safe`). Lidar runs at 10 Hz
+like Isaac's. DiffDrive's drifting wheel odometry and its TF go to unbridged
+`/<id>/wheel_odom` and `/<id>/wheel_tf`; an appended OdometryPublisher reports
+the true world pose on `/<id>/world_odom`, which `gz_spawn_relative_odom.py`
+re-expresses as Isaac's spawn-relative `/<id>/odom` and `<id>/odom` TF.
 Exploratory only.
 
 Usage (inside the probe container):
@@ -15,6 +18,18 @@ from pathlib import Path
 
 
 def rewrite(sdf: str, rid: str) -> str:
+    """Scope the stock burger SDF to one robot id.
+
+    Args:
+        sdf: Stock turtlebot3_burger model.sdf text.
+        rid: Robot id, e.g. `robot_2`.
+
+    Returns:
+        The per-robot model SDF text.
+
+    Raises:
+        SystemExit: If a substituted string does not occur exactly once.
+    """
     subs = [
         ('<model name="turtlebot3_burger">', f'<model name="gz_burger_{rid}">'),
         ("<topic>imu</topic>", f"<topic>/{rid}/imu</topic>"),
@@ -22,7 +37,10 @@ def rewrite(sdf: str, rid: str) -> str:
         ("<topic>scan</topic>", f"<topic>/{rid}/scan</topic>"),
         ("<gz_frame_id>base_scan</gz_frame_id>", f"<gz_frame_id>{rid}/base_scan</gz_frame_id>"),
         ("<topic>cmd_vel</topic>", f"<topic>/{rid}/cmd_vel_safe</topic>"),
-        ("<odom_topic>odom</odom_topic>", f"<odom_topic>/{rid}/odom</odom_topic>\n      <tf_topic>/{rid}/tf</tf_topic>"),
+        # DiffDrive's wheel odometry drifts under wall contact (3.06 m reported
+        # vs 0.36 m true), so neither its odom nor its TF reaches ROS.
+        ("<odom_topic>odom</odom_topic>", f"<odom_topic>/{rid}/wheel_odom</odom_topic>"),
+        ("<tf_topic>/tf</tf_topic>", f"<tf_topic>/{rid}/wheel_tf</tf_topic>"),
         ("<frame_id>odom</frame_id>", f"<frame_id>{rid}/odom</frame_id>"),
         ("<child_frame_id>base_footprint</child_frame_id>", f"<child_frame_id>{rid}/base_footprint</child_frame_id>"),
         ("<topic>joint_states</topic>", f"<topic>/{rid}/joint_states</topic>"),
@@ -31,7 +49,21 @@ def rewrite(sdf: str, rid: str) -> str:
         if sdf.count(old) != 1:
             raise SystemExit(f"expected exactly one {old!r} in stock SDF, found {sdf.count(old)}")
         sdf = sdf.replace(old, new)
-    return sdf
+    # OdometryPublisher always publishes a TF; it goes to an unbridged topic so
+    # the relay stays the only writer of <id>/odom -> <id>/base_footprint.
+    odom_pub = f"""
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>{rid}/world</odom_frame>
+      <robot_base_frame>{rid}/base_footprint</robot_base_frame>
+      <odom_topic>/{rid}/world_odom</odom_topic>
+      <tf_topic>/{rid}/world_tf</tf_topic>
+      <odom_publish_frequency>30</odom_publish_frequency>
+      <dimensions>2</dimensions>
+    </plugin>
+  </model>"""
+    if sdf.count("</model>") != 1:
+        raise SystemExit(f"expected one '</model>' in stock SDF, found {sdf.count('</model>')}")
+    return sdf.replace("</model>", odom_pub)
 
 
 def main() -> None:

@@ -1,10 +1,16 @@
 """Gazebo Harmonic probe (stages B-D): headless world, bridges, stock M1, watchdog.
 
-Stage C/D additions: per-robot bridges onto the Isaac topic names (scan, odom,
-cmd_vel_safe as plain Twist, DiffDrive odom TF merged into the one global /tf),
-the static base_footprint->base_link->base_scan edges Isaac publishes, and the
-unchanged Isaac cmd_vel watchdog (/<id>/cmd_vel -> /<id>/cmd_vel_safe, gated by
-/safety/holds).
+Stage C/D additions: per-robot bridges onto the Isaac topic names (scan,
+cmd_vel_safe as plain Twist), the static base_footprint->base_link->base_scan
+edges Isaac publishes, and the unchanged Isaac cmd_vel watchdog (/<id>/cmd_vel
+-> /<id>/cmd_vel_safe, gated by /safety/holds).
+
+Odometry: the bridge carries OdometryPublisher's true WORLD pose on
+/<id>/world_odom, and one `gz_spawn_relative_odom.py` relay per robot turns it
+into Isaac's spawn-relative /<id>/odom and the <id>/odom TF on /tf. Robot ids
+and spawn poses are launch arguments (`robot_ids:=robot_1,robot_2`,
+`spawns:="-1.5,0,0;1.5,0,3.14159..."`) and must match the world's spawn poses
+and Nav2's static map -> <id>/odom.
 
 Exploratory only (docs/superpowers/plans/2026-11-19-gazebo-harmonic-probe.md).
 The perception_node below is the stock `swarm_perception` executable with the
@@ -16,16 +22,43 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, SetEnvironmentVariable
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    OpaqueFunction,
+    SetEnvironmentVariable,
+)
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 
 
-ROBOT_IDS = ("robot_1", "robot_2")
+DEFAULT_ROBOT_IDS = "robot_1,robot_2"
+DEFAULT_SPAWNS = "-1.5,0,0;1.5,0,3.141592653589793"
+RELAY_SCRIPT = "ros2_ws/src/swarm_simulation/scripts/gz_spawn_relative_odom.py"
 
 
-def _robot_nodes(rid: str) -> list:
+def parse_spawns(robot_ids: str, spawns: str) -> dict[str, tuple[float, float, float]]:
+    """Pair `robot_ids` ("a,b") with `spawns` ("x,y,yaw;x,y,yaw") in order.
+
+    Raises:
+        ValueError: If the counts differ or a spawn is not three numbers.
+    """
+    ids = [r.strip() for r in robot_ids.split(",") if r.strip()]
+    poses = [p for p in spawns.split(";") if p.strip()]
+    if len(ids) != len(poses):
+        raise ValueError(f"{len(ids)} robot_ids but {len(poses)} spawns")
+    out = {}
+    for rid, pose in zip(ids, poses, strict=True):
+        vals = [float(v) for v in pose.split(",")]
+        if len(vals) != 3:
+            raise ValueError(f"spawn for {rid} must be x,y,yaw, got {pose!r}")
+        out[rid] = (vals[0], vals[1], vals[2])
+    return out
+
+
+def _robot_nodes(rid: str, spawn: tuple[float, float, float]) -> list:
+    sx, sy, syaw = spawn
     return [
         Node(
             package="ros_gz_bridge",
@@ -33,11 +66,9 @@ def _robot_nodes(rid: str) -> list:
             name=f"gz_bridge_{rid}",
             arguments=[
                 f"/{rid}/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
-                f"/{rid}/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
-                f"/{rid}/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V",
+                f"/{rid}/world_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
                 f"/{rid}/cmd_vel_safe@geometry_msgs/msg/Twist]gz.msgs.Twist",
             ],
-            remappings=[(f"/{rid}/tf", "/tf")],
             parameters=[{"use_sim_time": True}],
             output="screen",
         ),
@@ -57,7 +88,29 @@ def _robot_nodes(rid: str) -> list:
                        "--child-frame-id", f"{rid}/base_scan"],
             parameters=[{"use_sim_time": True}],
         ),
+        ExecuteProcess(
+            # repr(float) keeps "0" from reaching rclpy as an integer parameter.
+            cmd=[
+                "python3", RELAY_SCRIPT, "--ros-args",
+                "-r", f"__node:=gz_spawn_relative_odom_{rid}",
+                "-p", f"robot_id:={rid}",
+                "-p", f"spawn_x:={sx!r}",
+                "-p", f"spawn_y:={sy!r}",
+                "-p", f"spawn_yaw:={syaw!r}",
+                "-p", "use_sim_time:=true",
+            ],
+            cwd="/ws",
+            output="screen",
+        ),
     ]
+
+
+def _all_robot_nodes(context) -> list:
+    spawns = parse_spawns(
+        LaunchConfiguration("robot_ids").perform(context),
+        LaunchConfiguration("spawns").perform(context),
+    )
+    return [n for rid, spawn in spawns.items() for n in _robot_nodes(rid, spawn)]
 
 
 def generate_launch_description():
@@ -92,7 +145,17 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("use_perception", default_value="true"),
             DeclareLaunchArgument("use_watchdog", default_value="true"),
-            DeclareLaunchArgument("expected_robot_ids", default_value="robot_1,robot_2"),
+            DeclareLaunchArgument("expected_robot_ids", default_value=DEFAULT_ROBOT_IDS),
+            DeclareLaunchArgument(
+                "robot_ids",
+                default_value=DEFAULT_ROBOT_IDS,
+                description="Comma-separated robot ids with models in the world.",
+            ),
+            DeclareLaunchArgument(
+                "spawns",
+                default_value=DEFAULT_SPAWNS,
+                description="Per-robot world spawn x,y,yaw, ';'-separated, in robot_ids order.",
+            ),
             SetEnvironmentVariable("GZ_SIM_RESOURCE_PATH", resource_path),
             ExecuteProcess(
                 cmd=["gz", "sim", "-s", "-r", "-v", "2", world],
@@ -108,7 +171,7 @@ def generate_launch_description():
                 ],
                 output="screen",
             ),
-            *[n for rid in ROBOT_IDS for n in _robot_nodes(rid)],
+            OpaqueFunction(function=_all_robot_nodes),
             ExecuteProcess(
                 cmd=["python3", "-m", "isaac.vgu_sim.cmd_vel_watchdog_node"],
                 cwd="/ws",
