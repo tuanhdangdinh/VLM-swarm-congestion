@@ -54,6 +54,14 @@ scenario() {
         SC_DECISION=config/mock_decisions/head_on_yield.json
         SC_REC_SEC=900
         ;;
+    intersection)
+        SC_WORLD=intersection_probe
+        SC_ROBOTS="robot_1:-1.75:0.0:0.0 robot_2:1.75:0.0:3.141592653589793 robot_3:0.0:-1.75:1.5707963267948966 robot_4:0.0:1.75:-1.5707963267948966"
+        SC_GOALS='{"robot_1": [1.75, 0.0], "robot_2": [-1.75, 0.0], "robot_3": [0.0, 1.75], "robot_4": [0.0, -1.75]}'
+        SC_MAP="$SIM_SRC/maps/warehouse_map_intersection_bottleneck.yaml"
+        SC_DECISION=config/mock_decisions/intersection_yield_once.json
+        SC_REC_SEC=900
+        ;;
     *)
         echo "unknown scenario: $1" >&2
         exit 2

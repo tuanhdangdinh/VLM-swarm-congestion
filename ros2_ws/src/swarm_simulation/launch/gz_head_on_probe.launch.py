@@ -36,6 +36,7 @@ from launch_ros.actions import Node
 DEFAULT_ROBOT_IDS = "robot_1,robot_2"
 DEFAULT_SPAWNS = "-1.5,0,0;1.5,0,3.141592653589793"
 RELAY_SCRIPT = "ros2_ws/src/swarm_simulation/scripts/gz_spawn_relative_odom.py"
+WATCHDOG_SCRIPT = "ros2_ws/src/swarm_simulation/scripts/gz_cmd_vel_watchdog.py"
 
 
 def parse_spawns(robot_ids: str, spawns: str) -> dict[str, tuple[float, float, float]]:
@@ -173,7 +174,7 @@ def generate_launch_description():
             ),
             OpaqueFunction(function=_all_robot_nodes),
             ExecuteProcess(
-                cmd=["python3", "-m", "isaac.vgu_sim.cmd_vel_watchdog_node"],
+                cmd=["python3", WATCHDOG_SCRIPT, LaunchConfiguration("robot_ids")],
                 cwd="/ws",
                 additional_env={"PYTHONPATH": "/ws:" + os.environ.get("PYTHONPATH", "")},
                 output="screen",
