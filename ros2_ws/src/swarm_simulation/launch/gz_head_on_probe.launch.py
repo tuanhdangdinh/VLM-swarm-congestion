@@ -146,7 +146,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("use_perception", default_value="true"),
             DeclareLaunchArgument("use_watchdog", default_value="true"),
-            DeclareLaunchArgument("expected_robot_ids", default_value=DEFAULT_ROBOT_IDS),
+            DeclareLaunchArgument("expected_robot_ids", default_value=LaunchConfiguration("robot_ids")),
             DeclareLaunchArgument(
                 "robot_ids",
                 default_value=DEFAULT_ROBOT_IDS,

@@ -10,8 +10,8 @@
 #   docker stop vgu_gz && docker rm vgu_gz
 #
 # Usage: gz_closed_loop.sh <run_dir> <step> [args]
-#   sim <scenario> | gtlog <scenario> | nav <robot_id> <x> <y> <yaw> [--map-server] | m4
-#   m5 <mock_decision_json> | rec <seconds> | score <goals_json>
+#   sim <scenario> | gtlog <scenario> | nav <robot_id> <x> <y> <yaw> [--map-server]
+#   m4 <scenario> | m5 <mock_decision_json> <scenario> | rec <seconds> | score <goals_json>
 #   up <scenario>   start everything in order, waiting for readiness
 #   down            stop every process started under <run_dir>
 # Each step logs to <run_dir>/<step>[_<robot_id>].log. Mock VLM only. If any
@@ -44,6 +44,8 @@ M5_CONFIG="${M5_CONFIG:-$SIM_SRC/config/gz_orchestrator_mock.yaml}"
 # map -> <id>/odom and the spawn-relative odom relay in `sim`.
 # SC_WORLD: world name (worlds/<name>.sdf, /world/<name>/... topics).
 # SC_GOALS: goals JSON for `score`; SC_MAP: map yaml; SC_DECISION: mock decision.
+# SC_CLOSED_LOOP: 1 only when M5 has a matching config (M5_CONFIG); 0 scenarios
+# are RTF-only, so `up` stops after Nav2 and m4/m5 refuse to start.
 scenario() {
     case "$1" in
     head_on)
@@ -53,6 +55,7 @@ scenario() {
         SC_MAP="$SIM_SRC/maps/warehouse_map_head_on_deadlock.yaml"
         SC_DECISION=config/mock_decisions/head_on_yield.json
         SC_REC_SEC=900
+        SC_CLOSED_LOOP=1
         ;;
     intersection)
         SC_WORLD=intersection_probe
@@ -61,6 +64,7 @@ scenario() {
         SC_MAP="$SIM_SRC/maps/warehouse_map_intersection_bottleneck.yaml"
         SC_DECISION=config/mock_decisions/intersection_yield_once.json
         SC_REC_SEC=900
+        SC_CLOSED_LOOP=0
         ;;
     *)
         echo "unknown scenario: $1" >&2
@@ -97,9 +101,22 @@ step_nav() {
         "start_map_server:=$map_server" "map_yaml:=${MAP:?MAP not set}"
 }
 
-step_m4() { exec ros2 launch swarm_execution execution.launch.py; }
+require_closed_loop() {
+    if [ "$SC_CLOSED_LOOP" != 1 ]; then
+        echo "scenario $1 is RTF-only: no M5 config yet, refusing to start m4/m5" >&2
+        exit 2
+    fi
+}
+
+step_m4() {
+    scenario "${1:?scenario}"
+    require_closed_loop "$1"
+    exec ros2 launch swarm_execution execution.launch.py
+}
 
 step_m5() {
+    scenario "${2:?scenario}"
+    require_closed_loop "$2"
     VGU_MOCK_DECISION_FILE="${1:?mock decision json}" exec ros2 run swarm_orchestrator \
         orchestrator_node --ros-args -p "config_file:=$M5_CONFIG"
 }
@@ -203,10 +220,18 @@ step_up() {
     for i in "${!ids[@]}"; do
         wait_for "Nav2 active ${ids[$i]}" 180 "${nav_pids[$i]}" nav_active "${ids[$i]}" || abort_up
     done
+    if grep -q "event=spawn_mismatch" "$RUN_DIR/sim.log" 2>/dev/null; then
+        echo "up: spawn_mismatch in sim.log, world and scenario table disagree" >&2
+        abort_up
+    fi
+    if [ "$SC_CLOSED_LOOP" != 1 ]; then
+        echo "up: $1 is an RTF-only scenario with no M5 config yet; m4/m5 not started; logs in $RUN_DIR"
+        return 0
+    fi
     launch rec rec "$SC_REC_SEC"
-    launch m4 m4
+    launch m4 m4 "$1"
     wait_for "M4 nodes started" 60 "$LAST_PID" m4_ready || abort_up
-    launch m5 m5 "$SC_DECISION"
+    launch m5 m5 "$SC_DECISION" "$1"
     echo "up: $1 started; logs in $RUN_DIR"
 }
 
@@ -229,7 +254,7 @@ case "$STEP" in
 sim) step_sim "$@" ;;
 gtlog) step_gtlog "$@" ;;
 nav) step_nav "$@" ;;
-m4) step_m4 ;;
+m4) step_m4 "$@" ;;
 m5) step_m5 "$@" ;;
 rec) step_rec "$@" ;;
 score) step_score "$@" ;;
