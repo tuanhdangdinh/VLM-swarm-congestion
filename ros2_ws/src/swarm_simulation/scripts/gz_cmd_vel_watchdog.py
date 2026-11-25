@@ -40,4 +40,6 @@ def main(robot_ids: list[str]) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2 or not sys.argv[1]:
+        sys.exit("usage: gz_cmd_vel_watchdog.py robot_1,robot_2,...")
     main([r for r in sys.argv[1].split(",") if r])
