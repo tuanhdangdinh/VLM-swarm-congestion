@@ -51,7 +51,7 @@ The probe's run recipe lives only in the gitignored `ros2_ws/log/probe/` (`env.s
 - Modify: `docker/gazebo_probe/Dockerfile` (confirm `requests` and `Pillow` are there; rebuild the image)
 
 **Interfaces:**
-- Produces: `scripts/gz_closed_loop.sh <run_dir> <step>` with steps `sim | gtlog | nav <robot_id> <x> <y> <yaw> [--map-server] | m4 | m5 <mock_decision_json> | rec <seconds> | score <goals_json>`, the same commands as `rerun_start.sh` but with `<run_dir>` instead of the hardcoded `$P`. Map path, `localization:=static` and `FASTRTPS_DEFAULT_PROFILES_FILE=/ws/config/dds/fastdds.xml` are env-overridable defaults. Each step writes `<run_dir>/<step>[_<robot_id>].log`.
+- Produces: `scripts/gz_closed_loop.sh <run_dir> <step>` with steps `sim | gtlog | nav <robot_id> <x> <y> <yaw> [--map-server] | m4 <scenario> | m5 <mock_decision_json> <scenario> | rec <seconds> | score <goals_json>`, the same commands as `rerun_start.sh` but with `<run_dir>` instead of the hardcoded `$P`. Map path, `localization:=static` and `FASTRTPS_DEFAULT_PROFILES_FILE=/ws/config/dds/fastdds.xml` are env-overridable defaults. Each step writes `<run_dir>/<step>[_<robot_id>].log`.
 - Produces: `scripts/gz_closed_loop.sh <run_dir> up <scenario>` starts all steps in the order sim → gtlog → nav (all robots) → rec → m4 → m5, with readiness waits (Nav2 `Managed nodes are active` in each nav log) instead of sleeps.
 
 - [ ] **Step 1:** Read `ros2_ws/log/probe/{env.sh,rerun_start.sh,record.py,orchestrator_gz_mock.yaml}` and the stage D section of the report. List any step that was done by hand and is not in `rerun_start.sh`.

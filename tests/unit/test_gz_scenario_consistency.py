@@ -113,5 +113,5 @@ def test_up_aborts_on_spawn_mismatch_and_gates_closed_loop():
     text = _SCRIPT.read_text()
     up = text.split("step_up()", 1)[1].split("step_down()", 1)[0]
     assert "event=spawn_mismatch" in up
-    assert 'SC_CLOSED_LOOP" = 1' in up or "SC_CLOSED_LOOP:-0}\" != 1" in up or "SC_CLOSED_LOOP" in up
+    assert 'if [ "$SC_CLOSED_LOOP" != 1 ]; then' in up
     assert up.index("SC_CLOSED_LOOP") < up.index("launch m4 m4")
