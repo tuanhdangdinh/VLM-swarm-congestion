@@ -19,6 +19,14 @@ STOCK_SDF = """<?xml version="1.0" ?>
       <sensor name="tb3_imu" type="imu">
         <update_rate>200</update_rate>
         <topic>imu</topic>
+        <imu>
+          <angular_velocity>
+            <x><noise type="gaussian"><stddev>2e-4</stddev></noise></x>
+          </angular_velocity>
+          <linear_acceleration>
+            <x><noise type="gaussian"><stddev>1.7e-2</stddev></noise></x>
+          </linear_acceleration>
+        </imu>
       </sensor>
     </link>
     <link name="base_scan">
@@ -26,6 +34,13 @@ STOCK_SDF = """<?xml version="1.0" ?>
         <update_rate>5</update_rate>
         <topic>scan</topic>
         <gz_frame_id>base_scan</gz_frame_id>
+        <lidar>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.01</stddev>
+          </noise>
+        </lidar>
       </sensor>
     </link>
     <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
@@ -79,3 +94,15 @@ def test_rewrite_odometry_publisher_tf_goes_to_unbridged_world_tf():
     out = gen.rewrite(STOCK_SDF, "robot_2")
     block = _plugin_block(out, "gz::sim::systems::OdometryPublisher")
     assert "<tf_topic>/robot_2/world_tf</tf_topic>" in block
+
+
+def test_rewrite_zeroes_lidar_range_noise():
+    out = gen.rewrite(STOCK_SDF, "robot_2")
+    assert "<stddev>0.01</stddev>" not in out
+    assert "<lidar>\n          <noise>\n            <type>gaussian</type>\n            <mean>0.0</mean>\n            <stddev>0.0</stddev>" in out
+
+
+def test_rewrite_keeps_imu_noise():
+    out = gen.rewrite(STOCK_SDF, "robot_2")
+    assert "<stddev>2e-4</stddev>" in out
+    assert "<stddev>1.7e-2</stddev>" in out

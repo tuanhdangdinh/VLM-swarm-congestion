@@ -4,9 +4,9 @@ The stock turtlebot3_gazebo model publishes unscoped cmd_vel/odom/scan/tf, so
 two robots in one world collide on every topic. This copies the stock SDF once
 per robot id and rewrites topics and frame ids onto the names the Isaac side
 publishes (`/<id>/scan`, drive on `/<id>/cmd_vel_safe`). Lidar runs at 10 Hz
-like Isaac's. DiffDrive's drifting wheel odometry and its TF go to unbridged
-`/<id>/wheel_odom` and `/<id>/wheel_tf`; an appended OdometryPublisher reports
-the true world pose on `/<id>/world_odom`, which `gz_spawn_relative_odom.py`
+like Isaac's, with range noise zeroed. DiffDrive's drifting wheel odometry and
+its TF go to unbridged `/<id>/wheel_odom` and `/<id>/wheel_tf`; an appended
+OdometryPublisher reports the true world pose on `/<id>/world_odom`, which `gz_spawn_relative_odom.py`
 re-expresses as Isaac's spawn-relative `/<id>/odom` and `<id>/odom` TF.
 Exploratory only.
 
@@ -34,6 +34,11 @@ def rewrite(sdf: str, rid: str) -> str:
         ('<model name="turtlebot3_burger">', f'<model name="gz_burger_{rid}">'),
         ("<topic>imu</topic>", f"<topic>/{rid}/imu</topic>"),
         ("<update_rate>5</update_rate>", "<update_rate>10</update_rate>"),
+        # 1 cm range noise pushes barrier-face returns into the shared
+        # forward_stop polygon when a robot runs 0.15 m off-centre in the
+        # corridor. A Gazebo modelling choice only: Isaac's lidar noise is not
+        # verified, so this does not claim equivalence with it.
+        ("<stddev>0.01</stddev>", "<stddev>0.0</stddev>"),
         ("<topic>scan</topic>", f"<topic>/{rid}/scan</topic>"),
         ("<gz_frame_id>base_scan</gz_frame_id>", f"<gz_frame_id>{rid}/base_scan</gz_frame_id>"),
         ("<topic>cmd_vel</topic>", f"<topic>/{rid}/cmd_vel_safe</topic>"),
