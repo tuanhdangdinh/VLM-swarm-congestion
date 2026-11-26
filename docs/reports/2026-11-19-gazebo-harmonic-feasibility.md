@@ -633,7 +633,7 @@ This is a post-hoc batch. It does not change the gate 2 result of 3 of 5, and it
 - It then crawled at about 5 mm/s along the south barrier face (y = −0.275). Meanwhile Nav2's collision_monitor toggled `Robot to stop due to forward_stop polygon` 89 to 135 times per run.
 - DWB kept commanding up to 0.18 m/s throughout. The `stop` action also zeroes rotation, so the robot could not steer back to the centre.
 - Runs 2, 3 and 5 crawled out near the barrier end (x of about 0.8 to 1.0). Runs 1 and 4 hit the 900 s wall cap first. No other event separates the passing and failing runs.
-- The 0.2 m/s and 0.45 m inter-robot `safety stop` lines (about 520 per run) all fall in the first 20 sim-s, during the intended deadlock. They are not the cause.
+- The M4 `safety stop … min_distance_violation` lines (0.45 m inter-robot rule, about 520 per run) all fall in the first 20 sim-s, during the intended deadlock. They are not the cause.
 
 **One-variable test.** robot_1 was teleported, with robot_2 parked far away and no M4 or M5. Nav2 was sent the goal (2.5, 0) and observed for 30 sim-s. Logs are in `ros2_ws/log/task_fs/` (`report.md`).
 
