@@ -9,6 +9,7 @@
 - Rev 3 (2026-11-19, 03:45 +07): ground-truth logger, stage D re-run scored against ground truth, true-pose odometry tried and backed out.
 - Rev 4 (2026-11-26): adoption gates measured: spawn-relative true-pose odometry (gate 1 pass), five scored head-on runs (gate 2 pass, 3 of 5), four-robot RTF (gate 3 fail against the provisional 0.28), reroute-failure root cause.
 - Rev 4.1 (2026-11-26): final-review fixes: exploratory labels, concrete run ids, RTF methods named, GPU reference sourced, watchdog path corrected; the run script keeps the intersection scenario RTF-only.
+- Rev 5 (2026-11-27): owner item 4 root-caused and fixed. robot_1's post-yield barrier crawl came from the Gazebo lidar's 1 cm range noise tripping the shared `forward_stop` polygon. The noise was zeroed and 3 of 3 post-hoc runs passed. The Gazebo watchdog now reuses Isaac's `spin_in_thread`.
 
 **Branch:** `exp/gazebo-harmonic-probe` (local, not pushed), forked from `demo/campaign-kits` @ `52b4275`.
 **Plan:** `docs/superpowers/plans/2026-11-19-gazebo-harmonic-probe.md`.
@@ -622,6 +623,52 @@ container capped at 6 CPUs (VM 7.65 GiB). RTF is the `/clock` sim advance over w
 - The Isaac watchdog (`isaac.vgu_sim.cmd_vel_watchdog_node.main`) hardcodes robot_1 and robot_2, so robots 3 and 4 never got `cmd_vel_safe` in the first run. The Gazebo side uses `ros2_ws/src/swarm_simulation/scripts/gz_cmd_vel_watchdog.py` instead.
 - M4 and M5 were not run in gate 3. Only the RTF and M1 detection were measured.
 
+### Rev 5: robot_1 Barrier Crawl Root-Caused and Fixed (2026-11-27)
+
+This is a post-hoc batch. It does not change the gate 2 result of 3 of 5, and its three runs give no success rate. All numbers are exploratory.
+
+**Mechanism, from the gate 2 logs.**
+
+- In all five gate 2 runs, robot_1 re-entered the corridor after the yield at ground truth y of about −0.147, heading about 0.
+- It then crawled at about 5 mm/s along the south barrier face (y = −0.275). Meanwhile Nav2's collision_monitor toggled `Robot to stop due to forward_stop polygon` 89 to 135 times per run.
+- DWB kept commanding up to 0.18 m/s throughout. The `stop` action also zeroes rotation, so the robot could not steer back to the centre.
+- Runs 2, 3 and 5 crawled out near the barrier end (x of about 0.8 to 1.0). Runs 1 and 4 hit the 900 s wall cap first. No other event separates the passing and failing runs.
+- The 0.2 m/s and 0.45 m inter-robot `safety stop` lines (about 520 per run) all fall in the first 20 sim-s, during the intended deadlock. They are not the cause.
+
+**One-variable test.** robot_1 was teleported, with robot_2 parked far away and no M4 or M5. Nav2 was sent the goal (2.5, 0) and observed for 30 sim-s. Logs are in `ros2_ws/log/task_fs/` (`report.md`).
+
+| Arm (exploratory) | Lidar range stddev | Start pose | `forward_stop` lines | x progress |
+|---|---|---|---|---|
+| A1, A2 | 0.01 m (stock) | (0, −0.148, 0) | 11, 16 | 0.12 m, 0.11 m |
+| B1, B2, B3 | 0.0 | (0, −0.148, 0) | 0, 0, 0 | 2.46 m, 2.46 m, 2.44 m |
+| C1, C2 | 0.01 m | (0, 0, 0) | 0, 0 | 2.41 m, 2.41 m |
+| D1, D2 | 0.01 m | (0, −0.10, 0) | 15, 18 | 2.44 m, 2.43 m |
+
+- **Noise is the variable** (A against B), and so is the lateral offset (A against C).
+- **D is unexplained.** At y = −0.10 the wall lies 55 mm outside the polygon, yet stops still fired. They did not stall the robot. Where the D stops happen was not measured.
+- **Invalid attempts, excluded:**
+  - The first B pair actually ran at 0.01, because a BSD `sed -i` edit failed.
+  - The first D pair and one B attempt had no map→base_link TF at window start.
+  - B4 had Nav2 commanding no forward motion.
+
+**Fix** (`93e98a8`). `gz_make_robot_models.py` zeroes the stock 1 cm lidar range noise, and the four models were regenerated.
+
+- This is a Gazebo modelling choice. Isaac's RTX lidar noise was not checked, so no equivalence is claimed.
+- The shared `nav2_params.yaml` and M4 are unchanged.
+
+**Post-hoc closed-loop runs** (`scripts/gz_closed_loop.sh <dir> up head_on`, same stop rule as gate 2; logs in `ros2_ws/log/gate2_fix/run_<k>`):
+
+| Run (exploratory) | HEAD | robot_1 GT distance | robot_2 GT distance | Stop | Triggers | robot_1 `forward_stop` | Corridor transit |
+|---|---|---|---|---|---|---|---|
+| 1 | `93e98a8` | 0.036 m | 0.099 m | both arrived, 241 s | 2 | 0 | 12.5 sim-s |
+| 2 | `93e98a8` | 0.034 m | 0.051 m | both arrived, 240 s | 2 | 0 | 13.0 sim-s |
+| 3 | `d8e8bbb` | 0.037 m | 0.101 m | both arrived | 2 | 0 | 12.7 sim-s |
+
+- In gate 2, every run had 89 to 135 stops, and the runs that passed took 422 to 601 s of wall time.
+- Run 3 also exercises the watchdog refactor (`d8e8bbb`). After `down`, no watchdog process was left. In the intersection scenario, robots 3 and 4 each had a `cmd_vel_safe` publisher.
+
+**Remaining fragility (owner item 8).** The shared `forward_stop` box (±0.12 m) leaves only 7 mm to the corridor wall when a robot runs 0.15 m off-centre after a yield. Any lidar with centimetre noise will make it crawl there. This concerns the shared config and the M4 manoeuvre, not Gazebo.
+
 ---
 
 ## Open Questions for the Owner
@@ -656,6 +703,7 @@ Linux host with more CPUs, or keeping Isaac for four-robot work is the owner's d
 **4. robot_1's Nav2 stall near the south barrier (Rev 4).** In gate 2 runs 1 and 4, robot_1
 stalled at y about −0.15 (exploratory) with "Failed to make progress" after trigger, grounding and
 dispatch had worked. It was not investigated, per the pre-registration. Investigate it or not?
+**Resolved in Rev 5:** Gazebo lidar noise tripping `forward_stop`; fixed in `93e98a8`.
 
 **5. The Gazebo world lacks the map's rack walls (Rev 4).** Stale costmap marks may persist
 longer than in Isaac, because rays into open floor clear nothing. This was not checked against Isaac.
@@ -664,7 +712,12 @@ longer than in Isaac, because rays into open floor clear nothing. This was not c
 later trigger therefore becomes a reroute.
 
 **7. `ros2_ws/src/swarm_simulation/scripts/gz_cmd_vel_watchdog.py` duplicates the Isaac watchdog's `main` (Rev 4).** It will
-drift if that file changes.
+drift if that file changes. **Resolved in Rev 5** (`d8e8bbb`): it now calls Isaac's public `spin_in_thread`.
+
+**8. Shared `forward_stop` margin after a yield (Rev 5).** The ±0.12 m polygon leaves 7 mm to the
+corridor wall at y of about −0.147, which is where robot_1 re-enters after the yield. Lidar noise of 1 cm was
+enough to make it crawl in Gazebo. Should the post-yield re-entry be centred, or the polygon or noise
+budget re-checked on Isaac? That would touch the shared config and M4, which are off-limits for this probe.
 
 ---
 
@@ -703,4 +756,7 @@ blocks the work. It was **not** built or tested.
 - `fbafa47` test: guard Gazebo odom relay against spawn mismatch
 - `1d34876` feat: add four-robot Gazebo intersection probe world
 - `037dbb6` test: check intersection goals against scenario yaml
+- `0ab89ab` test: pin closed-loop guard and fix stale plan signature
+- `93e98a8` fix: zero Gazebo lidar range noise to stop forward_stop crawl
+- `d8e8bbb` refactor: reuse Isaac spin_in_thread in Gazebo watchdog
 - Measurement scripts and logs are in `ros2_ws/log/probe/` (gitignored).

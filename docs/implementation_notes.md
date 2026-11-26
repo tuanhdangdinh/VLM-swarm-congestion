@@ -7218,6 +7218,11 @@ Rules for maintaining it:
 
 ## M6 Simulation / Isaac Sim
 
+- **2026-11-27**: **Gazebo gate 2 failure (robot_1 barrier crawl) root-caused and fixed (exploratory).** The Gazebo lidar's stock 1 cm range noise tripped the shared collision_monitor `forward_stop` polygon. After the yield, robot_1 runs 0.147 m off-centre, leaving a 7 mm margin, and crawled about 5 mm/s. One-variable test: 11–16 stops with noise against 0 without (`ros2_ws/log/task_fs/report.md`).
+  - Fix `93e98a8` zeroes the noise in `gz_make_robot_models.py`. This is a Gazebo modelling choice, not a claim about Isaac's lidar.
+  - 3 of 3 post-hoc closed-loop runs had both robots arrive, with 0 stops (gate 2 had 89–135). Gate 2 stays 3/5.
+  - Watchdog deduplicated (`d8e8bbb`).
+  - Open: the shared polygon margin after a yield (owner item 8). Report: `docs/reports/2026-11-19-gazebo-harmonic-feasibility.md`, Rev 5.
 - **2026-11-26**: **Gazebo adoption gates measured (exploratory, Mac, Docker, software rendering): gates 1 and 2 pass, gate 3 fails against the provisional 0.28 RTF.**
   - Gate 1: spawn-relative true-pose odometry relay (`2789e25`, `fbafa47`) matches ground truth to sub-millimetre; M4 unchanged.
   - Gate 2: 3 of 5 scored head-on runs (exploratory; `ros2_ws/log/gate2/run_<k>`) had both robots arrive; robot_1 stalled in runs 1 and 4 (not investigated).
