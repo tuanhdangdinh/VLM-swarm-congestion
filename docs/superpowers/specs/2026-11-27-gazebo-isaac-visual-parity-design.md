@@ -42,7 +42,7 @@ Real-VLM runs on Gazebo are **not** part of this work. The standing rule is mock
 - The generator runs on the host in the dev venv, not in the probe container. It imports `isaac/vgu_sim/config.py` read-only. That module is pure Pydantic (no `pxr` at import time).
 - The generated SDF files are checked in. A unit test regenerates each one and asserts byte-equality with the checked-in file, so drift fails CI.
 - Existing tests stay green, in particular `tests/unit/test_gz_scenario_consistency.py` and `tests/unit/test_gz_overhead_calibration.py`.
-- Gazebo Harmonic on llvmpipe (`--cpus=6`). RTF is already 0.18 on head-on. The new world must not lower it by more than 10% (measured over the same 60 sim-s window as gate 3).
+- Gazebo Harmonic on llvmpipe (`--cpus=6`). RTF is already low: the four-robot intersection drove at about 0.176 in gate 3. A new world must not lower RTF by more than 10% against its old world. Measure it as an A/B in one container session: the old world (from git) and the new one, robots idle, camera on, three windows each, `/clock`-based `ros2_ws/log/probe/rtf.py`.
 - Edit files with Python, not BSD `sed -i`.
 
 ## Approaches
@@ -87,7 +87,7 @@ Real-VLM runs on Gazebo are **not** part of this work. The standing rule is mock
 1. Unit tests: generator geometry (rack rects, barrier, obstacles, refusal of `timed_obstacles` and `loop_map`), the drift test, and the robot material substitution.
 2. Colour pass on head-on (criterion above), plus a side-by-side PNG for intersection.
 3. M1 detects all robots in a Gazebo frame from each regenerated world.
-4. RTF on head-on is within 10% of the gate 3 figure.
+4. RTF A/B per world: new world within 10% of its old world (see Constraints).
 5. Gate 2 re-run (5 runs, same protocol as before) on the new head-on world. The result is recorded as a new Gazebo baseline, not compared with the earlier 3/5.
 6. Results go into `docs/reports/2026-11-19-gazebo-harmonic-feasibility.md` (new Rev section) and `docs/implementation_notes.md`.
 
